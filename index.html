@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SysDesign Arena: learn system design by breaking things</title>
+    <meta name="description" content="A free, in-browser system design simulator. Build an architecture, send real traffic through it, and get graded on latency, errors and cost across 25 interview problems." />
+    <meta name="theme-color" content="#2370cd" />
+    <meta property="og:title" content="SysDesign Arena" />
+    <meta property="og:description" content="Build a design, run real traffic through it, see what breaks. 25 graded system design problems, free in your browser." />
+    <meta property="og:type" content="website" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <script>
+      try {
+        var t = localStorage.getItem("sda:v1:theme");
+        if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+      } catch (e) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <noscript>SysDesign Arena runs entirely in your browser and needs JavaScript.</noscript>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,39 @@
+{
+  "name": "sysdesign-arena",
+  "version": "0.1.0",
+  "description": "Graded system design practice: build a design, run real traffic through it, and see what breaks.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "e2e": "playwright test",
+    "tune": "vitest run --config scripts/vitest.tune.ts",
+    "check": "npm run typecheck && npm test && npm run build && npm run e2e"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@xyflow/react": "^13.1.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=22"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mranandkumarsharma/sysdesign-arena.git"
+  }
+}
