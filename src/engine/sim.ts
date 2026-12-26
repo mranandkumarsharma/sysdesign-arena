@@ -6,8 +6,9 @@
 //     must refuse, and passes the rest on.
 //  2. Backward pass, in reverse order: each component draws sample requests,
 //     built from its own queueing delay and work plus samples drawn from the
-//     components it calls. A sample carries a latency and the probability it
-//     succeeded. Users' samples are what people experience.
+//     components it calls. A sample carries a latency, the probability it
+//     succeeded and how long it takes to fail. Users' samples are what people
+//     experience.
 //  3. Users time out and retry failed requests later; queues hold jobs for
 //     workers; autoscalers react; failures and recoveries happen on schedule.
 //
@@ -16,7 +17,7 @@
 // fill, then requests are refused. The same design and seed always give the
 // same result.
 
-import { lruHitRatio, topKeyShare } from "./cacheModel";
+import { CacheContents, topKeyShare } from "./cacheModel";
 import { COMPONENTS, PRICES, SECONDS_PER_MONTH, defaultParams } from "./components";
 import { nodeLabel, topoOrder, validate } from "./design";
 import { Stage } from "./queueing";
@@ -75,27 +76,24 @@ class Flow {
   c = [0, 0, 0];
   hr = 0; // Σ hot-key share × reads
   hw = 0; // Σ hot-key share × writes
+  rc = 0; // reads as they were before any cache answered some of them
+  op = 0; // requests whose failure does not matter (an optional call further up)
   reset(): void {
     this.c[0] = this.c[1] = this.c[2] = 0;
-    this.hr = this.hw = 0;
+    this.hr = this.hw = this.rc = this.op = 0;
   }
   add(f: Flow): void {
     for (const c of CLS) this.c[c] += f.c[c];
     this.hr += f.hr;
     this.hw += f.hw;
+    this.rc += f.rc;
+    this.op += f.op;
   }
   reads(): number {
     return this.c[0] + this.c[1];
   }
   total(): number {
     return this.c[0] + this.c[1] + this.c[2];
-  }
-  hotR(): number {
-    const r = this.reads();
-    return r > 0 ? Math.min(1, this.hr / r) : 0;
-  }
-  hotW(): number {
-    return this.c[2] > 0 ? Math.min(1, this.hw / this.c[2]) : 0;
   }
 }
 
@@ -155,6 +153,8 @@ interface NS {
   inJob: Flow;
   lat: Float64Array[];
   w: Float64Array[];
+  /** How long a request that fails takes to fail. */
+  fl: Float64Array[];
   /** Edges a request of each class may take (split mode) or calls it makes (fan-out). */
   route: EdgeState[][];
   d: number[]; // drop fraction per class this step
@@ -172,6 +172,9 @@ interface NS {
   killFrac: number;
   killUntil: number;
   holdS: number;
+  holdVar: number;
+  /** Requests per second that did not come from a queue, last step. */
+  direct: number;
   mix: number[];
   scaleAcc: number;
   scaleN: number;
@@ -179,7 +182,7 @@ interface NS {
   cHot?: Stage;
   cRest?: Stage;
   cShare: number;
-  flushedAt: number;
+  contents?: CacheContents;
   // database
   db?: DbState;
   slow: number;
@@ -298,6 +301,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       inJob: new Flow(),
       lat: CLS.map(() => new Float64Array(K)),
       w: CLS.map(() => new Float64Array(K).fill(1)),
+      fl: CLS.map(() => new Float64Array(K).fill(CONSTANTS.failMs / 1000)),
       route: [[], [], []],
       d: [0, 0, 0],
       down: false,
@@ -312,11 +316,12 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       killFrac: 0,
       killUntil: -1,
       holdS: 0,
+      holdVar: 0,
+      direct: 0,
       mix: [1 / 3, 1 / 3, 1 / 3],
       scaleAcc: 0,
       scaleN: 0,
       cShare: 1,
-      flushedAt: -Infinity,
       slow: 1,
       tokens: 0,
       cohorts: [],
@@ -387,6 +392,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         const nodes = Math.max(1, Math.round(num(n, "nodes")));
         n.cHot = new Stage(unit, CONSTANTS.cacheOpMs / 1000, 2000);
         n.cRest = new Stage(unit * Math.max(0, nodes - 1), CONSTANTS.cacheOpMs / 1000, 2000 * Math.max(1, nodes - 1));
+        n.contents = new CacheContents(tr.keys, tr.zipf, dt);
         break;
       }
       case "database": {
@@ -431,10 +437,25 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
   // ---- helpers ----
   const unhealthy = (n: NS, now: number, hc: number) => n.down && now - n.downSince >= hc;
 
+  /** The most popular key's share of all the reads (or writes) arriving at a node. */
+  const hotReads = (n: NS) => {
+    const r = n.inSync.reads() + n.inJob.reads();
+    return r > 0 ? Math.min(1, (n.inSync.hr + n.inJob.hr) / r) : 0;
+  };
+  const hotWrites = (n: NS) => {
+    const w = n.inSync.c[2] + n.inJob.c[2];
+    return w > 0 ? Math.min(1, (n.inSync.hw + n.inJob.hw) / w) : 0;
+  };
+
   /** Pass a node's accepted inflow on to its children. */
   function emit(n: NS, scale: number[], mode: "split" | "fanout", now: number, hotROverride?: number): void {
-    const hotR = hotROverride ?? Math.max(n.inSync.hotR(), n.inJob.hotR());
-    const hotW = Math.max(n.inSync.hotW(), n.inJob.hotW());
+    const hotR = hotROverride ?? hotReads(n);
+    const hotW = hotWrites(n);
+    const reads = n.inSync.reads() + n.inJob.reads();
+    // Each read passed on stands for this many reads before any cache.
+    const perRead = reads > 0 ? ((n.inSync.rc + n.inJob.rc) / reads) * (n.type === "cache" ? 1 / Math.max(1e-9, 1 - n.hit) : 1) : 1;
+    const tot = n.inSync.total() + n.inJob.total();
+    const spare = tot > 0 ? (n.inSync.op + n.inJob.op) / tot : 0;
     const hc = n.type === "loadBalancer" ? num(n, "healthCheckS") : Infinity;
     for (const c of CLS) {
       let use = n.out.filter((e) => eligible(e.kind, c));
@@ -455,9 +476,14 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       for (const e of targets) {
         e.sync.c[c] += s * share;
         e.job.c[c] += j * share;
+        const op = e.optional ? 1 : spare;
+        e.sync.op += s * share * op;
+        e.job.op += j * share * op;
         if (c < 2) {
           e.sync.hr += s * share * hotR;
           e.job.hr += j * share * hotR;
+          e.sync.rc += s * share * perRead;
+          e.job.rc += j * share * perRead;
         } else {
           e.sync.hw += s * share * hotW;
           e.job.hw += j * share * hotW;
@@ -472,16 +498,25 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     const ch = N[e.to];
     const lat = ch.lat[c];
     const w = ch.w[c];
+    const fl = ch.fl[c];
     let sum = 0;
+    let sq = 0;
     for (let i = 0; i < K; i++) {
       const l = timeout > 0 ? Math.min(lat[i], timeout) : lat[i];
-      sum += w[i] * l + (1 - w[i]) * (CONSTANTS.failMs / 1000);
+      const f = timeout > 0 ? Math.min(fl[i], timeout) : fl[i];
+      const t = w[i] * l + (1 - w[i]) * f;
+      sum += t;
+      sq += t * t;
     }
+    callVar = Math.max(0, sq / K - (sum / K) ** 2) / K;
     return sum / K;
   }
+  let callVar = 0; // squared standard error of the last callCost
+  let holdVar = 0; // and of the last holding
 
   /** Mean time a service or worker holds a thread per request. */
   function holding(n: NS): number {
+    holdVar = 0;
     const cpu = num(n, "cpuMs") / 1000;
     const timeout = num(n, "callTimeoutMs") / 1000;
     const tot = n.inSync.total() + n.inJob.total();
@@ -491,7 +526,11 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     for (const c of CLS) {
       if (n.mix[c] <= 0) continue;
       let hc = cpu;
-      for (const e of n.out) if (eligible(e.kind, c)) hc += callCost(e, c, timeout) / batch;
+      for (const e of n.out) {
+        if (!eligible(e.kind, c)) continue;
+        hc += callCost(e, c, timeout) / batch;
+        if (!e.open) holdVar += callVar * (n.mix[c] / batch) ** 2;
+      }
       h += n.mix[c] * hc;
     }
     return h > 0 ? h : cpu;
@@ -502,6 +541,20 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     const cpu = num(n, "cpuMs") / 1000;
     const threadsEff = Math.min(num(n, "threads"), (CONSTANTS.coresPerInstance * n.holdS) / Math.max(cpu, 1e-6));
     return n.holdS > 0 ? (n.inst * threadsEff) / n.holdS : 0;
+  }
+
+  /** Jobs per second a queue may hand a consumer: what direct requests leave free. */
+  const jobCapacity = (n: NS) => Math.max(0, capacity(n) - n.direct);
+
+  /** Takes all its work from queues, so it never has more than it can do. */
+  const onlyPulls = (n: NS) => n.direct <= 0 && n.inE.some((e) => N[e.from].type === "queue");
+
+  /** Follow real changes in holding time at once, but average out the noise of random samples. */
+  function updateHolding(n: NS): void {
+    const h = holding(n);
+    n.holdVar = 0.95 * n.holdVar + 0.05 * holdVar;
+    const a = Math.abs(h - n.holdS) > 4 * Math.sqrt(Math.max(holdVar, n.holdVar)) ? 0.5 : 0.05;
+    n.holdS = (1 - a) * n.holdS + a * h;
   }
 
   function lbHealthCheck(n: NS): number {
@@ -520,7 +573,8 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     n.dropsPerS = 0;
     n.d[0] = n.d[1] = n.d[2] = 0;
     const lam = n.inSync.total() + n.inJob.total();
-    const syncShare = lam > 0 ? n.inSync.total() / lam : 0;
+    // Refusals explain users' failures only if users were waiting and needed the answer.
+    const syncShare = lam > 0 ? (n.inSync.total() - n.inSync.op) / lam : 0;
     const refuse = (rate: number, type: ErrorType) => {
       n.dropsPerS += rate;
       n.syncDrops[type] += rate * syncShare;
@@ -563,14 +617,20 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       case "service":
       case "worker": {
         const s = n.stage!;
-        n.holdS = 0.5 * n.holdS + 0.5 * holding(n);
+        updateHolding(n);
         const cpu = num(n, "cpuMs") / 1000;
-        const threadsEff = Math.min(num(n, "threads"), (CONSTANTS.coresPerInstance * n.holdS) / Math.max(cpu, 1e-6));
+        const threads = num(n, "threads");
+        const threadsEff = Math.min(threads, (CONSTANTS.coresPerInstance * n.holdS) / Math.max(cpu, 1e-6));
         s.servers = n.inst * threadsEff;
         s.meanServiceS = n.holdS;
+        // With threads to spare, requests wait for a core, holding a thread while they do.
+        s.contended = threadsEff < threads ? n.inst * CONSTANTS.coresPerInstance : undefined;
+        s.extraRoom = n.inst * (threads - threadsEff);
         const fedByQueue = n.inE.some((e) => N[e.from].type === "queue");
+        n.direct = 0;
+        for (const e of n.inE) if (N[e.from].type !== "queue") n.direct += e.sync.total() + e.job.total();
         // A queue only hands workers what they can take, so they never refuse work.
-        s.maxQueue = fedByQueue ? Infinity : n.inst * num(n, "maxQueue");
+        s.maxQueue = onlyPulls(n) ? Infinity : n.inst * num(n, "maxQueue");
         const kill = now < n.killUntil ? n.killFrac : 0;
         s.tick(lam * (1 - kill), dt);
         const d = 1 - (1 - kill) * (1 - s.dropFrac);
@@ -593,25 +653,26 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         const writes = n.inSync.c[2] + n.inJob.c[2];
         const nodes = Math.max(1, Math.round(num(n, "nodes")));
         const items = (nodes * num(n, "memoryGB") * 1048576) / Math.max(0.01, tr.itemKB);
-        const ttl = num(n, "ttlS");
-        const age = now - n.flushedAt;
-        let ttlEff = ttl;
-        if (isFinite(age)) {
-          const a = Math.max(0.1, Math.floor(age));
-          ttlEff = ttl > 0 ? Math.min(ttl, a) : a;
+        const hotR = hotReads(n);
+        const contents = n.contents!;
+        // Only a read that succeeds behind the cache puts its item in.
+        let stored = 0;
+        for (const c of [0, 1]) {
+          const to = n.out.filter((e) => eligible(e.kind, c));
+          const share = reads > 0 ? (n.inSync.c[c] + n.inJob.c[c]) / reads : 0;
+          for (const e of to) stored += (share / to.length) * N[e.to].w[c].reduce((t, w) => t + w / K, 0);
         }
-        const hotR = Math.max(n.inSync.hotR(), n.inJob.hotR());
-        let h = 0;
-        let topHit = 0;
-        if (reads > 0) {
-          const r = lruHitRatio(reads, items, tr.keys, tr.zipf, ttlEff);
-          h = r.hit;
-          const eff = ttlEff > 0 ? Math.min(r.charTime, ttlEff) : r.charTime;
-          topHit = 1 - Math.exp(-reads * hotR * eff);
-        }
+        // Behind another cache only that cache's misses arrive, for keys it does not hold. Two caches
+        // in a row holding the same keys answer about as much as the better of them alone.
+        const before = Math.max(reads, n.inSync.rc + n.inJob.rc);
+        contents.step(before, items, num(n, "ttlS"), stored > 1 - 1e-9 ? 1 : stored);
+        const upstream = reads > 0 ? 1 - reads / before : 0;
+        const past = (x: number) => (upstream > 1e-6 ? Math.max(0, 1 - (1 - x) / (1 - upstream)) : x);
+        const h = reads > 0 ? past(contents.hitRatio()) : 0;
+        const topHit = reads > 0 ? past(contents.topKey()) : 0;
         n.hit = h;
         const ops = reads + writes;
-        const hot = ops > 0 ? (reads * hotR + writes * Math.max(n.inSync.hotW(), n.inJob.hotW())) / ops : 0;
+        const hot = ops > 0 ? (reads * hotR + writes * hotWrites(n)) / ops : 0;
         n.cShare = nodes > 1 ? hot + (1 - hot) / nodes : 1;
         n.cHot!.tick(ops * n.cShare, dt);
         n.cRest!.tick(ops * (1 - n.cShare), dt);
@@ -647,7 +708,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         n.d.fill(d);
         refuse(lam * d, "overloaded");
         n.reenq = 0;
-        const consumers = n.out.map((e) => ({ e, cap: capacity(N[e.to]) }));
+        const consumers = n.out.map((e) => ({ e, cap: jobCapacity(N[e.to]) }));
         const capTotal = consumers.reduce((t, x) => t + x.cap, 0);
         let serve = Math.min(n.depth, capTotal * dt);
         n.served = serve;
@@ -669,12 +730,15 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         let proc = 0;
         for (const { e, cap } of consumers) if (capTotal > 0) proc += (cap / capTotal) * N[e.to].holdS;
         n.jobDelay = oldest + proc;
-        n.pressure = capTotal > 0 ? (inflow + n.depth / 60) / capTotal : inflow > 0 || n.depth > 0 ? 10 : 0;
+        const direct = n.out.reduce((t, e) => t + N[e.to].direct, 0);
+        const capAll = n.out.reduce((t, e) => t + capacity(N[e.to]), 0);
+        n.pressure = capAll > 0 ? (inflow + direct + n.depth / 60) / capAll : inflow > 0 || n.depth > 0 ? 10 : 0;
         const mixTot = n.qMix[0] + n.qMix[1] + n.qMix[2] || 1;
         for (const { e, cap } of consumers) {
           if (capTotal <= 0) continue;
           const rate = (n.served / dt) * (cap / capTotal);
           for (const c of CLS) e.job.c[c] += rate * (n.qMix[c] / mixTot);
+          e.job.rc += rate * ((n.qMix[0] + n.qMix[1]) / mixTot);
           e.job.hw += rate * (n.qMix[2] / mixTot) * writeHot;
           e.job.hr += rate * ((n.qMix[0] + n.qMix[1]) / mixTot) * readHot;
         }
@@ -690,8 +754,8 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         const writeS = (num(n, "writeMs") / 1000) * n.slow;
         const reads = n.inSync.reads() + n.inJob.reads();
         const writes = n.inSync.c[2] + n.inJob.c[2];
-        const hotR = Math.max(n.inSync.hotR(), n.inJob.hotR());
-        const hotW = Math.max(n.inSync.hotW(), n.inJob.hotW());
+        const hotR = hotReads(n);
+        const hotW = hotWrites(n);
         db.shareR = shards > 1 ? hotR + (1 - hotR) / shards : 1;
         db.shareW = shards > 1 ? hotW + (1 - hotW) / shards : 1;
         const fromRep = bool(n, "readFromReplicas");
@@ -743,15 +807,23 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
   }
 
   // ---- backward pass: sample requests ----
+  /** Mean time to fail when a request is first accepted with probability w1 (else fails after f1), then succeeds with probability w2 (else fails after f2). */
+  function failTime(w1: number, f1: number, w2: number, f2: number): number {
+    const p1 = 1 - w1;
+    const p2 = w1 * (1 - w2);
+    return p1 + p2 > 1e-12 ? (p1 * f1 + p2 * f2) / (p1 + p2) : f1;
+  }
   const pickSample = (_e: EdgeState, _c: number): number => rng.int(K);
 
   function sampleNode(n: NS): void {
     for (const c of CLS) {
       const L = n.lat[c];
       const W = n.w[c];
+      const F = n.fl[c];
       for (let i = 0; i < K; i++) {
         let lat = 0;
         let w = 1;
+        let fail = CONSTANTS.failMs / 1000; // a refusal is quick
         switch (n.type) {
           case "client":
             break;
@@ -767,8 +839,10 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             }
             const e = r[rng.int(r.length)];
             const j = pickSample(e, c);
-            lat = CONSTANTS.edgeRttMs / 1000 + edgeToOriginS + N[e.to].lat[c][j];
+            const trip = CONSTANTS.edgeRttMs / 1000 + edgeToOriginS;
+            lat = trip + N[e.to].lat[c][j];
             w = N[e.to].w[c][j];
+            fail = trip + N[e.to].fl[c][j];
             break;
           }
           case "loadBalancer":
@@ -782,6 +856,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             }
             const e = r[rng.int(r.length)];
             const j = pickSample(e, c);
+            fail = failTime(w, fail, N[e.to].w[c][j], lat + N[e.to].fl[c][j]);
             lat += N[e.to].lat[c][j];
             w *= N[e.to].w[c][j];
             break;
@@ -789,9 +864,10 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
           case "service":
           case "worker": {
             const s = n.stage!;
-            const pulled = n.inE.some((e) => N[e.from].type === "queue");
-            lat = (pulled ? 0 : s.sampleWaitS(rng)) + rng.exp(num(n, "cpuMs") / 1000);
-            w = 1 - n.d[c];
+            lat = (onlyPulls(n) ? 0 : s.sampleWaitS(rng)) + rng.exp(num(n, "cpuMs") / 1000);
+            const accepted = 1 - n.d[c];
+            w = 1;
+            let spent = lat; // expected time, whether the calls succeed or not
             const timeout = num(n, "callTimeoutMs") / 1000;
             for (const e of n.route[c]) {
               if (e.open) {
@@ -801,15 +877,27 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
               const j = pickSample(e, c);
               let cl = N[e.to].lat[c][j];
               let cw = N[e.to].w[c][j];
-              if (timeout > 0 && cl > timeout) {
-                cl = timeout;
-                cw = 0;
+              let cf = N[e.to].fl[c][j];
+              if (timeout > 0) {
+                if (cl > timeout) {
+                  cl = timeout;
+                  cw = 0;
+                }
+                if (cw === 0 || cf > timeout) cf = Math.min(timeout, Math.max(cf, cw === 0 ? cl : 0));
               }
-              e.failSum += 1 - cw;
-              e.failN += 1;
-              lat += cl;
-              if (!e.optional) w *= cw;
+              // The breaker sees the calls this traffic really makes.
+              e.failSum += (1 - cw) * n.mix[c];
+              e.failN += n.mix[c];
+              spent += cw * cl + (1 - cw) * cf;
+              if (e.optional) lat += cw > 0 && cw < 1 ? (rng.next() < cw ? cl : cf) : cw > 0 ? cl : cf;
+              else {
+                lat += cl;
+                w *= cw;
+              }
             }
+            if (w < 1) fail = Math.max(fail, (spent - w * lat) / (1 - w));
+            fail = failTime(accepted, CONSTANTS.failMs / 1000, w, fail);
+            w *= accepted;
             break;
           }
           case "cache": {
@@ -825,6 +913,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             }
             const e = r[rng.int(r.length)];
             const j = pickSample(e, c);
+            fail = failTime(w, fail, N[e.to].w[c][j], lat + N[e.to].fl[c][j]);
             lat += N[e.to].lat[c][j];
             w *= N[e.to].w[c][j];
             break;
@@ -853,6 +942,9 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             const m = (num(n, "latencyMs") / 1000) * n.slow;
             lat = 0.6 * m + rng.exp(0.4 * m);
             w = 1 - n.d[c];
+            // Their errors take as long as their answers; only a refusal over the rate limit is quick.
+            const ok = 1 - num(n, "errorPct") / 100;
+            fail = failTime(ok > 0 ? w / ok : 0, fail, ok, lat);
             break;
           }
           case "objectStorage": {
@@ -863,17 +955,26 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         }
         L[i] = lat;
         W[i] = w;
+        F[i] = fail;
       }
     }
   }
 
   // Prime samples with an idle system so the first step has latencies to use.
   for (let i = N.length - 1; i >= 0; i--) sampleNode(N[i]);
-  for (const n of N) if (n.type === "service" || n.type === "worker") n.holdS = holding(n);
+  for (const n of N) if (n.type === "service" || n.type === "worker") {
+    n.holdS = holding(n);
+    n.holdVar = holdVar;
+  }
 
   // ---- events ----
   const evs = scenario.events.map((e) => ({ ...e, startTick: Math.round(e.at / dt), endTick: "duration" in e ? Math.round((e.at + e.duration) / dt) : -1 }));
-  const killed = new Map<NS, number>();
+  type LiveEvent = (typeof evs)[number];
+  /** Instances each event took away, to be replaced by hand when it ends. */
+  const killed = new Map<LiveEvent, Map<NS, number>>();
+  /** Events of a kind that are under way; two that overlap both count. */
+  const active = <T extends LiveEvent["type"]>(type: T, tick: number) => evs.filter((e) => e.type === type && tick >= e.startTick && tick < e.endTick) as Extract<LiveEvent, { type: T }>[];
+  const slowness = (type: "slowDependency" | "slowDatabase", tick: number) => active(type, tick).reduce((f, e) => f * e.factor, 1);
 
   function trafficFactor(now: number): number {
     let f = 1;
@@ -911,7 +1012,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             break;
           case "flushCache":
             for (const n of N) if (n.type === "cache") {
-              n.flushedAt = now;
+              n.contents!.flush();
               say(now, `${n.label} is flushed (restart or bad deploy): it starts empty.`);
             }
             break;
@@ -923,19 +1024,19 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
               n.killFrac = lost / n.inst;
               n.killUntil = n.type === "service" ? now + lbHealthCheck(n) : now;
               n.inst -= lost;
-              if (!bool(n, "autoscale")) killed.set(n, (killed.get(n) ?? 0) + lost);
+              if (!bool(n, "autoscale")) killed.set(e, (killed.get(e) ?? new Map<NS, number>()).set(n, lost));
               say(now, `${n.label}: ${lost} instance${lost > 1 ? "s" : ""} die${lost > 1 ? "" : "s"}${n.type === "service" ? "; requests sent to them fail until health checks notice" : ""}.`);
             }
             break;
           case "slowDependency":
             for (const n of N) if (n.type === "externalApi") {
-              n.slow = e.factor;
+              n.slow = slowness(e.type, tick);
               say(now, e.label ?? `${n.label} becomes ${e.factor}× slower.`);
             }
             break;
           case "slowDatabase":
             for (const n of N) if (n.type === "database") {
-              n.slow = e.factor;
+              n.slow = slowness(e.type, tick);
               say(now, e.label ?? `${n.label} queries become ${e.factor}× slower.`);
             }
             break;
@@ -947,6 +1048,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             say(now, "Traffic returns to normal.");
             break;
           case "failPrimary":
+            if (active("failPrimary", tick).length) break; // another failure is still being repaired
             for (const n of N) {
               if (n.type !== "database") continue;
               const db = n.db!;
@@ -959,19 +1061,18 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
             }
             break;
           case "killInstances":
-            for (const [n, lost] of killed) {
+            for (const [n, lost] of killed.get(e) ?? []) {
               n.inst += lost;
               say(now, `${n.label}: the lost instances are replaced by hand.`);
             }
-            killed.clear();
             break;
           case "slowDependency":
-            for (const n of N) if (n.type === "externalApi") n.slow = 1;
-            say(now, "The dependency is back to normal speed.");
+            for (const n of N) if (n.type === "externalApi") n.slow = slowness(e.type, tick);
+            if (slowness(e.type, tick) === 1) say(now, "The dependency is back to normal speed.");
             break;
           case "slowDatabase":
-            for (const n of N) if (n.type === "database") n.slow = 1;
-            say(now, "Database queries are back to normal speed.");
+            for (const n of N) if (n.type === "database") n.slow = slowness(e.type, tick);
+            if (slowness(e.type, tick) === 1) say(now, "Database queries are back to normal speed.");
             break;
         }
       }
@@ -990,11 +1091,11 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
 
   // ---- retries ----
   const retryBuf = new Map<number, Float64Array>();
-  function schedule(tick: number, amount: number, attempt: number, delayS: number): void {
+  function schedule(tick: number, amount: number, attempt: number, delayS: number, afterS = 0): void {
     if (amount <= 0) return;
     const spread = exponential && delayS > 0;
-    const lo = spread ? 0.5 * delayS : delayS;
-    const hi = spread ? 1.5 * delayS : delayS;
+    const lo = afterS + (spread ? 0.5 * delayS : delayS);
+    const hi = afterS + (spread ? 1.5 * delayS : delayS);
     const t0 = Math.max(tick + 1, Math.round(lo / dt) + tick);
     const t1 = Math.max(t0, Math.round(hi / dt) + tick);
     const per = amount / (t1 - t0 + 1);
@@ -1058,6 +1159,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       if (n.type === "client") {
         n.inSync.reset();
         for (const c of CLS) n.inSync.c[c] = attemptRate * clientMix[c];
+        n.inSync.rc = n.inSync.reads();
         n.inSync.hr = n.inSync.reads() * readHot;
         n.inSync.hw = n.inSync.c[2] * writeHot;
       } else {
@@ -1089,6 +1191,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     let sumW = 0;
     let sumSucc = 0;
     let sumTO = 0;
+    let sumFailS = 0;
     const tickVals: number[] = [];
     const tickW: number[] = [];
     for (let i = 0; i < KC; i++) {
@@ -1110,8 +1213,21 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         tickVals.push(lat * 1000);
       }
       tickW.push(w);
+      if (w < 1) {
+        const failS = (ch.type === "cdn" ? 0 : originRttS) + ch.fl[c][j];
+        if (failS > timeoutS) {
+          // It would have failed, but the user gave up first.
+          sumW += 1 - w;
+          sumTO += 1 - w;
+          tickVals.push(timeoutS * 1000);
+          tickW.push(1 - w);
+        } else sumFailS += (1 - w) * failS;
+      }
     }
     const fFast = 1 - sumW / KC;
+    // Users retry once they learn of a failure; refusals come back within a step.
+    const meanFailS = fFast > 1e-9 ? sumFailS / (fFast * KC) : 0;
+    const failDelayS = meanFailS >= dt ? meanFailS : 0;
     const fTO = sumTO / KC;
     const fSucc = sumSucc / KC;
 
@@ -1140,7 +1256,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
       const to = a * fTO;
       if (k < retries) {
         const b = backoffFor(k + 1);
-        schedule(tick, fast, k + 1, b);
+        schedule(tick, fast, k + 1, b, failDelayS);
         if (retryOn429) schedule(tick, rl, k + 1, b);
         else finalRl += rl;
         schedule(tick, to, k + 1, timeoutS + b);
@@ -1154,11 +1270,11 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     // queues: failed jobs go back in the queue
     for (const n of N) {
       if (n.type !== "queue" || n.served <= 0) continue;
-      const capTot = n.out.reduce((t, e) => t + capacity(N[e.to]), 0);
+      const capTot = n.out.reduce((t, e) => t + jobCapacity(N[e.to]), 0);
       let fail = 0;
       for (const e of n.out) {
         const ch = N[e.to];
-        const share = capTot > 0 ? capacity(ch) / capTot : 0;
+        const share = capTot > 0 ? jobCapacity(ch) / capTot : 0;
         let f = 0;
         const mixTot = n.qMix[0] + n.qMix[1] + n.qMix[2] || 1;
         for (const c of CLS) {
@@ -1182,7 +1298,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         say(now, `${from.label}: circuit to ${N[e.to].label} closes; trying again.`);
       }
       if (e.failN > 0 && !e.open) {
-        e.failEwma = 0.9 * e.failEwma + 0.1 * (e.failSum / e.failN);
+        e.failEwma = 0.9 * e.failEwma + 0.1 * (e.failSum / e.failN); // weighted by how often each kind of call is made
         if (e.failEwma > 0.5) {
           e.open = true;
           e.openUntil = now + CONSTANTS.circuitOpenS;

@@ -3,7 +3,7 @@ import { lruHitRatio } from "../src/engine/cacheModel";
 import { design } from "../src/engine/design";
 import { erlangC } from "../src/engine/queueing";
 import { CONSTANTS, SimError, simulate } from "../src/engine/sim";
-import { exactLru, exactMMc, noRetries, scenario, singleService } from "./helpers";
+import { exactAppServer, exactLru, exactMMc, noRetries, scenario, singleService } from "./helpers";
 
 const RTT = CONSTANTS.originRttMs;
 const within = (actual: number, expected: number, rel: number) => expect(Math.abs(actual - expected) / expected).toBeLessThan(rel);
@@ -160,8 +160,10 @@ describe("retries", () => {
     const d = noRetries(singleService(1, 10, 10, { maxQueue: 0 }));
     const once = simulate(d, scenario({ rps: 500 }));
     const twice = simulate({ ...d, nodes: d.nodes.map((n) => (n.type === "client" ? { ...n, params: { ...n.params, retries: 1, backoffMs: 2000 } } : n)) }, scenario({ rps: 500 }));
-    within(once.summary.errorRatePct, 20, 0.05);
-    within(twice.summary.errorRatePct, 20, 0.05);
+    // 500/s into 400/s of capacity: at least 20% must fail, and a few more because arrivals are not evenly spaced.
+    within(once.summary.errorRatePct, exactAppServer({ lambda: 500, cores: 4, cpu: 0.01, threads: 10, maxQueue: 0 }).refusedPct, 0.05);
+    expect(twice.summary.errorRatePct).toBeGreaterThan(19.9);
+    expect(twice.summary.errorRatePct).toBeLessThan(once.summary.errorRatePct + 0.5);
     expect(twice.summary.amplification).toBeGreaterThan(1.3);
   });
 });

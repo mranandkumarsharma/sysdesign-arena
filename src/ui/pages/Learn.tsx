@@ -308,15 +308,15 @@ export function Learn({ section }: { section?: string | null }) {
               Time advances in steps of {CONSTANTS.dt} s. In each step, traffic flows forward through your design: each component turns what arrives into load on its thread pools, connection pools or cache nodes, decides how much it must refuse, and passes the rest on. Then the simulator works backwards from the last components to the first, drawing sample requests: each sample's latency is built from queueing delay, random work time and samples drawn from whatever the component calls, and it carries the probability that it succeeded. Users' samples give latency percentiles and error rates.
             </p>
             <ul>
-              <li>Waiting below capacity follows M/M/c queueing (Erlang C). Above capacity, a backlog grows at the excess rate until the queue is full, then requests are refused.</li>
-              <li>Cache hit ratios use the Che approximation for LRU caches under Zipf popularity, with TTL limits and warm-up after a flush.</li>
+              <li>Waiting below capacity follows M/M/c queueing (Erlang C), or M/M/c/K when the queue is short enough to fill by chance. Above capacity, a backlog grows at the excess rate until the queue is full, then requests are refused.</li>
+              <li>Cache hit ratios use the Che approximation for LRU caches under Zipf popularity, with TTLs counted from when an item was stored. Only reads that succeed behind the cache fill it, so it warms up slowly behind a struggling database and runs empty behind a dead one.</li>
               <li>The most popular key's share goes to one shard or cache node; the rest is spread evenly.</li>
               <li>Users time out and retry with the backoff you set; retries are scheduled into later steps, so retry storms emerge on their own.</li>
               <li>Failovers, instance loss with health checks, slowdowns, autoscaling with boot delays and circuit breakers all happen on the timeline.</li>
               <li>Runs are deterministic: the same design and problem always produce the same numbers, which makes grading fair.</li>
             </ul>
             <p>
-              The engine is tested against theory and against exact request-by-request simulations: a single server matches M/M/1 response-time percentiles within 8%, a pool of eight servers matches an exact simulation within 10% at 50% and 85% load, the cache model matches an exact LRU cache within 2 percentage points, and overload refuses exactly the excess. Every problem's reference design is checked to pass, and its starting design to fail, on every build.
+              The engine is tested against theory and against exact request-by-request simulations: a single server matches M/M/1 response-time percentiles within 8%, a pool of eight servers matches an exact simulation within 10% at 50% and 85% load, a server with a short queue matches one within 12% up to 99.9% load, the cache model matches an exact LRU cache within 2 percentage points (1 point with a TTL), and overload refuses exactly the excess. Every problem's reference design is checked to pass, and its starting design to fail, on every build.
             </p>
           </section>
 

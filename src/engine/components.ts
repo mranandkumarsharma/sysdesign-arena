@@ -122,7 +122,7 @@ export const COMPONENTS: Record<NodeType, ComponentSpec> = {
     params: [
       { key: "nodes", label: "Nodes", kind: "int", default: 1, min: 1, max: 100, help: "Cache servers; keys are spread across them." },
       { key: "memoryGB", label: "Memory per node", kind: "float", default: 4, min: 0.1, max: 512, step: 1, unit: "GB", help: "How much data each node holds." },
-      { key: "ttlS", label: "TTL", kind: "int", default: 300, min: 0, max: 86400, unit: "s", help: "How long an item may stay; 0 means no expiry." },
+      { key: "ttlS", label: "TTL", kind: "int", default: 300, min: 0, max: 86400, unit: "s", help: "How long an item may stay, counted from when it was stored; 0 means no expiry." },
     ],
   },
   database: {
