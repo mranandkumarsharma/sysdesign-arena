@@ -169,6 +169,11 @@ export class CacheContents {
     this.stored.push(added);
   }
 
+  /** Reads of each popularity group (see zipfBuckets) that find nothing, for one read in total. */
+  misses(): Float64Array {
+    return this.mean.map((m, i) => this.buckets[i].count * this.buckets[i].p * Math.max(0, 1 - m));
+  }
+
   /** Share of reads answered from the cache. */
   hitRatio(): number {
     let h = 0;

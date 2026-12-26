@@ -112,6 +112,26 @@ export function analyse(design: Design, r: SimResult, ctx: AnalysisContext = {})
       out.push({ severity: "good", title: `${n.label} answered ${Math.round(n.avgHitRatio * 100)}% of reads`, detail: "Only a small share of reads reached the database.", nodeId: n.id });
   }
 
+  // Replicas that are behind.
+  for (const n of r.nodes) {
+    if (n.maxLagS === undefined) continue;
+    const stale = METRICS.staleReadPct.format(n.staleReadPct ?? 0);
+    if (n.maxLagS > 1)
+      out.push({
+        severity: "warn",
+        title: `${n.label}: replicas fell up to ${METRICS.replicaLagMaxS.format(n.maxLagS)} behind`,
+        detail: `The primary makes many writes at once, but a replica replays them only a few at a time. ${stale} of its reads returned an old value. Give replicas more replay workers, batch the writes or shard them, and send reads that must be current to the primary.`,
+        nodeId: n.id,
+      });
+    else if ((n.staleReadPct ?? 0) >= 0.1)
+      out.push({
+        severity: "info",
+        title: `${stale} of reads from ${n.label} were stale`,
+        detail: `Its replicas were never more than ${METRICS.replicaLagMaxS.format(n.maxLagS)} behind, but popular items are written so often that a read can still miss the latest write. Reads that must be current belong on the primary.`,
+        nodeId: n.id,
+      });
+  }
+
   // Queues.
   for (const n of r.nodes) {
     if (n.type !== "queue") continue;

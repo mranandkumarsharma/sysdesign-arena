@@ -2,7 +2,7 @@ import { Handle, Position, type NodeProps } from "@xyflow/react";
 import { memo, useContext } from "react";
 import { COMPONENTS } from "../../engine/components";
 import { Chip, Icon } from "../components/Icon";
-import { fmtCount, fmtInt, pressureStatus, summarise } from "../format";
+import { fmtCount, fmtInt, fmtMs, pressureStatus, summarise } from "../format";
 import { LiveContext, type CompNode } from "./flow";
 
 function NodeCardImpl({ id, data, selected }: NodeProps<CompNode>) {
@@ -47,10 +47,11 @@ function NodeCardImpl({ id, data, selected }: NodeProps<CompNode>) {
               </div>
             </>
           )}
-          {(live.instances !== undefined || (live.backlog ?? 0) > 0 || live.hitRatio !== undefined || live.dropsPerS > 0) && (
+          {(live.instances !== undefined || (live.backlog ?? 0) > 0 || live.hitRatio !== undefined || (live.lagS ?? 0) >= 0.1 || live.dropsPerS > 0) && (
             <div className="live-row muted">
               {live.instances !== undefined && <span>{live.instances} running</span>}
               {live.hitRatio !== undefined && <span>{Math.round(live.hitRatio * 100)}% hits</span>}
+              {(live.lagS ?? 0) >= 0.1 && <span>replicas {fmtMs(live.lagS! * 1000)} behind</span>}
               {(live.backlog ?? 0) > 0 && <span>{fmtCount(live.backlog!)} waiting</span>}
               {live.dropsPerS > 0 && <span style={{ color: "var(--critical-ink)" }}>{fmtInt(live.dropsPerS)}/s refused</span>}
             </div>

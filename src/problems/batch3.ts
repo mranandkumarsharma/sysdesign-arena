@@ -569,7 +569,7 @@ export const batch3: Problem[] = [
       .add("cache", "cache", { memoryGB: 2, ttlS: 30 }, "Product cache")
       .add("queue", "q", { maxDepth: 5_000_000 }, "Order queue")
       .add("worker", "w", { instances: 2, threads: 60 }, "Order worker")
-      .add("database", "db", { poolSize: 100, replicas: 1, readFromReplicas: true }, "Shop DB")
+      .add("database", "db", { poolSize: 100, replicas: 1, readFromReplicas: true, replayWorkers: 16 }, "Shop DB")
       .link("users", "cdn")
       .link("cdn", "lb")
       .link("lb", "app")
@@ -582,6 +582,7 @@ export const batch3: Problem[] = [
     referenceNotes: [
       "The CDN takes about half the page views at the edge; the cache takes nearly all the remaining reads, so the database only sees misses.",
       "Orders join a queue and get an immediate “order received”; two workers write them at the pace the database can take (about 3,300 a second), and the backlog clears about a minute after the sale.",
+      "The replica replays 16 writes at a time, enough to keep up with the order workers; with the usual 4 it would show old stock levels for minutes.",
       "28 app servers carry the 26,000 requests a second that reach the origin at the peak.",
     ],
     hints: ["Split the traffic: what can the edge answer, what can a cache answer, and what must reach the database?", "Order writes are the hard limit: let them wait in line.", "Check every stage at 10× load, not just the database."],

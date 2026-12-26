@@ -22,6 +22,7 @@ const ms = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)
 const pct = (v: number) => `${v < 0.01 && v > 0 ? v.toFixed(3) : v < 1 ? v.toFixed(2) : v.toFixed(1)}%`;
 export const money = (v: number) => `$${Math.round(v).toLocaleString("en-US")}`;
 export const rate = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k/s` : `${Math.round(v)}/s`);
+const lag = (v: number) => (v > 0 && v < 1 ? `${Math.max(1, Math.round(v * 1000))} ms` : secs(v));
 const secs = (v: number) => (v >= 120 ? `${(v / 60).toFixed(1)} min` : `${v.toFixed(v < 10 ? 1 : 0)} s`);
 
 export const METRICS: Record<Metric, MetricInfo> = {
@@ -35,6 +36,8 @@ export const METRICS: Record<Metric, MetricInfo> = {
   amplification: { label: "Retry amplification", short: "amplification", format: (v) => `${v.toFixed(2)}×`, better: "lower", explain: "Attempts per request: 1.00× means no retries were needed." },
   jobDelayMaxS: { label: "Longest job wait", short: "job wait", format: secs, better: "lower", explain: "The longest time a queued job waited before a worker finished it." },
   jobLossPct: { label: "Jobs lost", short: "lost jobs", format: pct, better: "lower", explain: "Messages refused because a queue was full." },
+  replicaLagMaxS: { label: "Replica lag", short: "lag", format: lag, better: "lower", explain: "The furthest a read replica fell behind its primary. Reads from it miss everything written since." },
+  staleReadPct: { label: "Stale reads", short: "stale", format: pct, better: "lower", explain: "Database reads that returned an old value, because the replica that answered had not yet replayed the item's latest write." },
   costPerMonth: { label: "Monthly cost", short: "cost", format: money, better: "lower", explain: "A rough estimate if this traffic ran all month. For comparing designs, not a quote." },
 };
 

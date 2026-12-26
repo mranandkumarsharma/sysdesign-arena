@@ -79,7 +79,7 @@ export function NodeInspector({
   const autoKeys = new Set(["minInstances", "maxInstances", "targetUtil", "scaleDelayS"]);
   const resilience = new Set(["callTimeoutMs", "circuitBreaker"]);
   const groups: { title?: string; specs: ParamSpec[] }[] = [
-    { specs: spec.params.filter((p) => !autoKeys.has(p.key) && !resilience.has(p.key) && p.key !== "autoscale") },
+    { specs: spec.params.filter((p) => !autoKeys.has(p.key) && !resilience.has(p.key) && p.key !== "autoscale" && (p.key !== "replayWorkers" || Number(eff.replicas) > 0)) },
     { title: "Resilience", specs: spec.params.filter((p) => resilience.has(p.key)) },
     { title: "Autoscaling", specs: spec.params.filter((p) => p.key === "autoscale" || (autoscale && autoKeys.has(p.key))) },
   ].filter((g) => g.specs.length);

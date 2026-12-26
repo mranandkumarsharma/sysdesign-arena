@@ -79,6 +79,8 @@ export function Results({
   if (hasQueue || tgt("jobLossPct")) metrics.push("jobLossPct");
   if (s.amplification > 1.01 || tgt("amplification")) metrics.push("amplification");
   if (s.timeoutPct > 0.01) metrics.push("timeoutPct");
+  const lagging = r.nodes.filter((n) => (n.maxLagS ?? 0) >= 0.1);
+  if (lagging.length || s.staleReadPct >= 0.1) metrics.push("replicaLagMaxS", "staleReadPct");
   metrics.push("costPerMonth");
   for (const t of targets ?? []) if (!metrics.includes(t.metric)) metrics.splice(metrics.length - 1, 0, t.metric);
 
@@ -174,6 +176,18 @@ export function Results({
             reference={{ y: 100, label: "Full capacity" }}
             format={(v) => `${Math.round(v)}%`}
             yCap={300}
+            events={events}
+            cursor={cursor}
+            onCursor={onCursor}
+          />
+        )}
+        {lagging.length > 0 && (
+          <LineChart
+            title="Replica lag"
+            subtitle="how old the data in read replicas was"
+            xs={xs}
+            series={lagging.slice(0, 4).map((n, i) => ({ name: n.label, color: SLOTS[i], values: r.seconds.map((x) => (x.nodes[n.id]?.lagS ?? 0) * 1000) }))}
+            format={fmtMs}
             events={events}
             cursor={cursor}
             onCursor={onCursor}

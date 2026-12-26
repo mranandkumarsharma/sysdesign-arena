@@ -83,6 +83,24 @@ test("a second run is compared with the one before", async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test("replicas that fall behind are shown, and more replay workers fix it", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto("#/p/ride-locations");
+  await page.getByRole("button", { name: /^Run$/ }).click();
+  await expect(page.locator(".finding").filter({ hasText: /replicas fell up to .* behind/ })).toBeVisible();
+  await expect(page.locator(".tile").filter({ hasText: "Stale reads" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Replica lag" })).toBeVisible();
+
+  // the setting is only offered to a database that has replicas
+  await page.locator(".react-flow__node").filter({ hasText: /shard/ }).click();
+  await expect(page.getByLabel("Replay workers", { exact: true })).toBeVisible();
+  await page.goto("#/p/url-shortener");
+  await page.locator(".react-flow__node").filter({ hasText: "Database" }).click();
+  await expect(page.getByLabel("Connections per node", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Replay workers", { exact: true })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a design can be built without dragging, from the settings panel", async ({ page }) => {
   const errors = collectErrors(page);
   await page.goto("#/sandbox");

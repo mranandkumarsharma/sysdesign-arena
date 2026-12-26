@@ -131,12 +131,13 @@ export const COMPONENTS: Record<NodeType, ComponentSpec> = {
     short: "DB",
     summary: "The source of truth: a primary, optional read replicas and shards.",
     explain:
-      "Each node runs a limited number of queries at once (its connection pool). Writes go to the primary of their shard; reads go to replicas when enabled. Sharding splits data across primaries, but the most popular keys still land on one shard. If a primary fails, a replica is promoted after the failover time; with no replica the shard is down until it is repaired.",
+      "Each node runs a limited number of queries at once (its connection pool). Writes go to the primary of their shard; reads go to replicas when enabled. Sharding splits data across primaries, but the most popular keys still land on one shard. Replicas copy the primary's writes a moment later, and fall behind when it makes more than they can replay. If a primary fails, a replica is promoted after the failover time; with no replica the shard is down until it is repaired.",
     canHaveChildren: false,
     params: [
       { key: "shards", label: "Shards", kind: "int", default: 1, min: 1, max: 256, help: "Separate primaries, each holding part of the data." },
       { key: "replicas", label: "Read replicas per shard", kind: "int", default: 0, min: 0, max: 15, help: "Copies that serve reads and can take over if the primary fails." },
-      { key: "readFromReplicas", label: "Read from replicas", kind: "bool", default: true, help: "Send reads to replicas instead of the primary." },
+      { key: "readFromReplicas", label: "Read from replicas", kind: "bool", default: true, help: "Send reads to replicas instead of the primary. A replica can be behind, so a read may return an old value." },
+      { key: "replayWorkers", label: "Replay workers", kind: "int", default: 4, min: 1, max: 32, help: "Writes from the primary a replica replays at a time. Each takes a tenth of the write query time; with too few, replicas fall behind." },
       { key: "poolSize", label: "Connections per node", kind: "int", default: 50, min: 1, max: 200, help: "Queries one node runs at the same time. More than 100 needs a bigger, pricier machine." },
       { key: "readMs", label: "Read query time", kind: "float", default: 5, min: 0.1, max: 10000, unit: "ms", help: "Time a read query takes." },
       { key: "writeMs", label: "Write query time", kind: "float", default: 10, min: 0.1, max: 10000, unit: "ms", help: "Time a write query takes." },

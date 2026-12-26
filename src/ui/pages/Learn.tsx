@@ -229,6 +229,13 @@ export function Learn({ section }: { section?: string | null }) {
             <p>
               Read replicas are copies of the database that serve reads, multiplying read capacity, and stand by to replace the primary. Writes still go to one primary. When the primary fails, promoting a replica takes time (the failover time); writes fail until it finishes. Reads keep working if they go to replicas. After a promotion you have one replica fewer.
             </p>
+            <p>
+              Replicas are always a little behind: a write reaches them a few milliseconds after the primary has it, and a read in between returns the old value. The primary makes many writes at once, but a replica replays them only a few at a time (its replay workers), so under heavy writes it can fall minutes behind a primary that looks healthy. That is <b>replication lag</b>; the results show it, with the share of reads that were stale.
+            </p>
+            <div className="formula">writes a replica can replay per second = replay workers ÷ time to replay one</div>
+            <p>
+              More replay workers, batched writes or more shards let replicas keep up. Reads that must be current, such as someone's own order just after they placed it, should go to the primary whatever the lag. A cache can keep a stale value from a replica for its whole TTL.
+            </p>
             <p>Without a replica, a primary failure means the database is down until it is repaired. Durable queues and well-spaced retries can carry writes through a failover so users never notice.</p>
             <Practice concept="failover" />
           </section>
@@ -311,6 +318,7 @@ export function Learn({ section }: { section?: string | null }) {
               <li>Waiting below capacity follows M/M/c queueing (Erlang C), or M/M/c/K when the queue is short enough to fill by chance. Above capacity, a backlog grows at the excess rate until the queue is full, then requests are refused.</li>
               <li>Cache hit ratios use the Che approximation for LRU caches under Zipf popularity, with TTLs counted from when an item was stored. Only reads that succeed behind the cache fill it, so it warms up slowly behind a struggling database and runs empty behind a dead one.</li>
               <li>The most popular key's share goes to one shard or cache node; the rest is spread evenly.</li>
+              <li>Read replicas replay each write in {CONSTANTS.replayCost * 100}% of the time it took to make, {CONSTANTS.replicationMs} ms after the primary has it, as many at a time as they have replay workers. The {CONSTANTS.replayCost * 100}% is an assumption: real databases vary a great deal.</li>
               <li>Users time out and retry with the backoff you set; retries are scheduled into later steps, so retry storms emerge on their own.</li>
               <li>Failovers, instance loss with health checks, slowdowns, autoscaling with boot delays and circuit breakers all happen on the timeline.</li>
               <li>Runs are deterministic: the same design and problem always produce the same numbers, which makes grading fair.</li>
@@ -324,7 +332,7 @@ export function Learn({ section }: { section?: string | null }) {
             <h2>What it does not model</h2>
             <ul>
               <li>Network partitions, packet loss and multiple regions; distance is a fixed round trip.</li>
-              <li>Data consistency: replication lag, conflicts, transactions and lost writes on failover are not simulated (they are good follow-up questions, which is why the problems ask them).</li>
+              <li>Data consistency beyond replica lag: conflicts, transactions, stale values kept in caches, and writes lost on failover are not simulated (they are good follow-up questions, which is why the problems ask them).</li>
               <li>Per-user rate limits, fairness between customers, and priorities.</li>
               <li>Memory, disk and garbage collection; instances have {CONSTANTS.coresPerInstance} cores and as many threads as you give them.</li>
               <li>Exact cloud pricing: costs are rough and only for comparing designs.</li>

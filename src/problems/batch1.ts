@@ -199,7 +199,7 @@ export const batch1: Problem[] = [
       .add("loadBalancer", "lb", {}, "Load balancer")
       .add("service", "app", { instances: 26, threads: 50 }, "Feed service")
       .add("cache", "cache", { nodes: 2, memoryGB: 8, ttlS: 600 }, "Timeline cache")
-      .add("database", "db", { poolSize: 200, replicas: 1 }, "Database")
+      .add("database", "db", { poolSize: 200, replicas: 1, replayWorkers: 24 }, "Database")
       .add("queue", "q", {}, "Post queue")
       .add("worker", "fanout", { instances: 8, threads: 32 }, "Fan-out worker")
       .link("users", "lb")
@@ -215,6 +215,7 @@ export const batch1: Problem[] = [
       "Each worker can fan out about 200 posts a second (4 cores, 20 ms of CPU each, while waiting 120 ms on the database), so eight workers cover the 1,350 a second at the peak.",
       "The primary gets 200 connections: fan-out writes need up to about 160.",
       "Timeline reads come from the cache; a replica takes the cache misses away from the primary, which is busy with fan-out writes.",
+      "The replica replays 24 writes at a time. With the usual 4 it would fall further behind every second, because each fan-out is a big write.",
     ],
     hints: [
       "Does the person posting need to wait while the post is copied to a million timelines?",
@@ -268,7 +269,7 @@ export const batch1: Problem[] = [
     reference: design()
       .add("loadBalancer", "lb", {}, "Load balancer")
       .add("service", "app", { instances: 12, threads: 50 }, "Chat service")
-      .add("database", "db", { poolSize: 200, replicas: 2, readFromReplicas: true }, "Message store")
+      .add("database", "db", { poolSize: 200, replicas: 2, readFromReplicas: true, replayWorkers: 16 }, "Message store")
       .add("queue", "q", { maxDepth: 5_000_000 }, "Message log")
       .add("worker", "writer", { instances: 8, threads: 50 }, "Writer")
       .link("users", "lb")
@@ -282,6 +283,7 @@ export const batch1: Problem[] = [
       "A message counts as sent once it is in a durable log (the queue). Writers copy it to the database; if the database is failing over, they retry later.",
       "History reads go to replicas, so they keep working while the primary is down. With two replicas, one is left to serve reads after the other is promoted.",
       "Writers (about 16,000 a second) and a 200-connection primary have enough spare capacity to clear the 20-second backlog quickly once writes work again.",
+      "Replicas replay 16 writes at a time, so history is a few milliseconds old. With the usual 4 they could not keep up with 7,500 messages a second.",
     ],
     hints: [
       "Where could a message wait safely for 20 seconds while the database is unavailable?",

@@ -17,10 +17,11 @@
 // fill, then requests are refused. The same design and seed always give the
 // same result.
 
-import { CacheContents, topKeyShare } from "./cacheModel";
+import { CacheContents, topKeyShare, zipfBuckets } from "./cacheModel";
 import { COMPONENTS, PRICES, SECONDS_PER_MONTH, defaultParams } from "./components";
 import { nodeLabel, topoOrder, validate } from "./design";
 import { Stage } from "./queueing";
+import { ReplicaLag, staleShare } from "./replication";
 import { Rng } from "./rng";
 import type {
   Design,
@@ -53,6 +54,8 @@ export const CONSTANTS = {
   scaleDownAfterS: 30,
   circuitOpenS: 5,
   noLbHealthCheckS: 10,
+  replicationMs: 5, // for a write to reach a replica
+  replayCost: 0.1, // time to replay a write, as a share of the time to make it
 };
 
 export type FixedParams = Partial<Record<NodeType, Record<string, ParamValue>>>;
@@ -139,6 +142,15 @@ interface DbState {
   primaryDown: boolean;
   failoverAt: number;
   repairAt: number;
+  /** How far the replicas of the hot shard, and of each other shard, are behind. */
+  lagHot: ReplicaLag;
+  lagRest: ReplicaLag;
+  lagS: number; // now, 0 when no replica serves reads
+  lagging: boolean; // noted in the timeline
+  secLag: number;
+  maxLag: number;
+  stale: number; // reads that returned an old value
+  reads: number;
 }
 
 interface NS {
@@ -218,6 +230,7 @@ interface NS {
 
 const num = (n: NS, k: string): number => Number(n.p[k] ?? 0);
 const bool = (n: NS, k: string): boolean => Boolean(n.p[k]);
+const servesFromReplicas = (n: NS) => num(n, "replicas") >= 1 && bool(n, "readFromReplicas");
 
 function eligible(kind: EdgeKind, c: number): boolean {
   return kind === "all" || (kind === "reads" ? c < 2 : c === 2);
@@ -413,6 +426,14 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
           primaryDown: false,
           failoverAt: Infinity,
           repairAt: Infinity,
+          lagHot: new ReplicaLag(num(n, "replayWorkers"), CONSTANTS.replicationMs / 1000, dt),
+          lagRest: new ReplicaLag(num(n, "replayWorkers"), CONSTANTS.replicationMs / 1000, dt),
+          lagS: 0,
+          lagging: false,
+          secLag: 0,
+          maxLag: 0,
+          stale: 0,
+          reads: 0,
         };
         break;
       }
@@ -787,6 +808,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         refuse(dropped - (db.primHot.down ? db.primHot.dropped : 0), "overloaded");
         n.down = db.primaryDown;
         n.pressure = Math.max(...stages.map(stagePressure));
+        if (reps > 0) replicate(n, db, shards, reads, writes, writeS, now);
         break;
       }
       case "externalApi": {
@@ -804,6 +826,49 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         break;
     }
     n.sumRate += lam;
+  }
+
+  /** Replicas replay what their primary accepted; reads they answer meanwhile may be old. */
+  function replicate(n: NS, db: DbState, shards: number, reads: number, writes: number, writeS: number, now: number): void {
+    const accepted = (s: Stage, w: number, r: number) => (w > 0 && !s.down ? (s.served * w) / (w + r) : 0);
+    const wHot = writes * db.shareW;
+    const rHot = reads * db.shareR;
+    const replayS = writeS * CONSTANTS.replayCost;
+    db.lagHot.step(accepted(db.primHot, wHot, db.useRepHot ? 0 : rHot), replayS);
+    if (shards > 1) db.lagRest.step(accepted(db.primRest, writes - wHot, db.useRepRest ? 0 : reads - rHot) / (shards - 1), replayS);
+    db.lagS = Math.max(db.useRepHot ? db.lagHot.behindS : 0, db.useRepRest ? db.lagRest.behindS : 0);
+    const measured = now >= warmTick * dt;
+    if (measured) db.reads += reads * dt;
+    if (measured && reads > 0 && db.lagS > 0) {
+      // Which items these reads want: behind a cache, only what it does not hold.
+      const plain = zipfBuckets(tr.keys, tr.zipf);
+      const mix = new Float64Array(plain.length);
+      for (const e of n.inE) {
+        const r = e.sync.reads() + e.job.reads();
+        if (r <= 0) continue;
+        const from = N[e.from];
+        const m = from.contents?.misses();
+        const all = m ? m.reduce((a, b) => a + b, 0) : 1;
+        for (let i = 0; i < mix.length; i++) mix[i] += m && all > 0 ? (r * m[i]) / all : r * plain[i].count * plain[i].p;
+      }
+      const share = staleShare({
+        keys: tr.keys,
+        writeSkew: tr.writeZipf ?? 0,
+        reads: mix,
+        shards,
+        hotWriteShare: db.shareW,
+        hot: db.useRepHot ? db.lagHot.missing : null,
+        rest: db.useRepRest ? db.lagRest.missing * (shards - 1) : null,
+      });
+      db.stale += share * reads * dt;
+    }
+    if (!db.lagging && db.lagS > 1) {
+      db.lagging = true;
+      say(now, `${n.label}: writes arrive faster than its replicas can replay them; they are more than 1 s behind.`);
+    } else if (db.lagging && db.lagS < 0.5) {
+      db.lagging = false;
+      say(now, `${n.label}: its replicas have caught up.`);
+    }
   }
 
   // ---- backward pass: sample requests ----
@@ -1352,6 +1417,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     }
     for (const n of N) {
       n.secPressure = Math.max(n.secPressure, n.pressure);
+      if (n.db) n.db.secLag = Math.max(n.db.secLag, n.db.lagS);
       n.secHit += n.hit;
       n.secDrops += n.dropsPerS * dt;
     }
@@ -1376,6 +1442,7 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         n.measured++;
         n.sumPressure += Math.min(n.pressure, 10);
         n.maxPressure = Math.max(n.maxPressure, Math.min(n.pressure, 10));
+        if (n.db) n.db.maxLag = Math.max(n.db.maxLag, n.db.lagS);
         n.sumInst += n.inst;
         n.sumHit += n.hit;
         n.drops += n.dropsPerS * dt;
@@ -1402,6 +1469,10 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
         if (n.type === "queue") ns.backlog = Math.round(n.depth);
         else if (n.stage) ns.backlog = Math.round(n.stage.backlog);
         if (n.type === "cache" || n.type === "cdn") ns.hitRatio = Math.round((n.secHit / ticksPerSecond) * 1000) / 1000;
+        if (n.db && servesFromReplicas(n)) {
+          ns.lagS = Math.round(n.db.secLag * 1000) / 1000;
+          n.db.secLag = 0;
+        }
         nodes[n.id] = ns;
         n.secPressure = 0;
         n.secHit = 0;
@@ -1448,6 +1519,10 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     if (n.type === "service" || n.type === "worker") s.avgInstances = round1(avgInst);
     if (n.type === "queue" || n.stage) s.maxBacklog = Math.round(n.maxBacklog);
     if (n.type === "cache" || n.type === "cdn") s.avgHitRatio = round2(n.sumHit / m);
+    if (n.db && servesFromReplicas(n)) {
+      s.maxLagS = round3(n.db.maxLag);
+      s.staleReadPct = n.db.reads > 0 ? round3((n.db.stale / n.db.reads) * 100) : 0;
+    }
     return s;
   });
   let published = 0;
@@ -1455,6 +1530,12 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
   for (const n of N) if (n.type === "queue") {
     published += n.published;
     rejected += n.rejected;
+  }
+  let dbReads = 0;
+  let dbStale = 0;
+  for (const n of N) if (n.db) {
+    dbReads += n.db.reads;
+    dbStale += n.db.stale;
   }
   const summary: Summary = {
     offeredRps: Math.round(totOrig / measuredS),
@@ -1468,6 +1549,8 @@ export function simulate(input: Design, scenario: Scenario, opts: SimOptions = {
     amplification: totOrig > 0 ? round2(totAttempts / totOrig) : 1,
     jobDelayMaxS: round2(jobDelayMax),
     jobLossPct: published > 0 ? round3((rejected / published) * 100) : 0,
+    replicaLagMaxS: Math.max(0, ...nodeSummaries.map((n) => n.maxLagS ?? 0)),
+    staleReadPct: dbReads > 0 ? round3((dbStale / dbReads) * 100) : 0,
     costPerMonth: nodeSummaries.reduce((t, n) => t + n.costPerMonth, 0),
   };
   for (const k of ERROR_TYPES) errorsByType[k] = Math.round(errorsByType[k]);

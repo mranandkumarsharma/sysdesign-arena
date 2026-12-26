@@ -207,3 +207,62 @@ export function exactCache(o: { keys: number; capacity: number; s: number; lambd
   }
   return hits.map((h, i) => (reads[i] ? h / reads[i] : 0));
 }
+
+/**
+ * Exact replica, write by write: each write reaches it `shipS` later and is
+ * replayed by one of `workers`, in order. Reads ask for an item and are stale
+ * when a write to it has not been replayed. Returns the mean time a write takes
+ * to show and the share of stale reads, over the second half of the run.
+ */
+export function exactReplica(o: { writes: number; reads: number; seconds: number; workers: number; replayS: number; shipS: number; keys: number; readSkew: number; writeSkew: number; seed?: number }) {
+  const rand = seeded(o.seed ?? 11);
+  const exp = (mean: number) => -Math.log(1 - rand()) * mean;
+  const cdf = (s: number) => {
+    const c = new Float64Array(o.keys);
+    let acc = 0;
+    for (let i = 0; i < o.keys; i++) c[i] = acc += Math.pow(i + 1, -s);
+    return c;
+  };
+  const pick = (c: Float64Array) => {
+    const u = rand() * c[c.length - 1];
+    let lo = 0;
+    let hi = c.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (c[mid] < u) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+  const cw = cdf(o.writeSkew);
+  const cr = cdf(o.readSkew);
+  const free = new Array<number>(o.workers).fill(0);
+  const shownAt = new Float64Array(o.keys); // when the latest write of each item becomes visible
+  let stale = 0;
+  let reads = 0;
+  let delay = 0;
+  let count = 0;
+  let w = exp(1 / o.writes);
+  let r = exp(1 / o.reads);
+  while (Math.min(w, r) < o.seconds) {
+    if (w < r) {
+      let k = 0;
+      for (let i = 1; i < free.length; i++) if (free[i] < free[k]) k = i;
+      free[k] = Math.max(free[k], w + o.shipS) + exp(o.replayS);
+      const key = pick(cw);
+      shownAt[key] = Math.max(shownAt[key], free[k]);
+      if (w > o.seconds / 2) {
+        delay += free[k] - w;
+        count++;
+      }
+      w += exp(1 / o.writes);
+    } else {
+      if (r > o.seconds / 2) {
+        reads++;
+        if (shownAt[pick(cr)] > r) stale++;
+      } else pick(cr);
+      r += exp(1 / o.reads);
+    }
+  }
+  return { delayS: delay / count, stalePct: (100 * stale) / reads };
+}

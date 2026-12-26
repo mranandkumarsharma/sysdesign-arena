@@ -50,6 +50,7 @@ export function diffDesigns(before: Design, after: Design, fixed: FixedParams = 
     for (const p of COMPONENTS[n.type].params) {
       if (n.params[p.key] === m.params[p.key]) continue;
       if (!auto && ["minInstances", "maxInstances", "targetUtil", "scaleDelayS"].includes(p.key)) continue; // has no effect
+      if (p.key === "replayWorkers" && !(Number(n.params.replicas) > 0) && !(Number(m.params.replicas) > 0)) continue;
       out.push({ type: "setting", of: nodeLabel(m), setting: p.label, before: show(n.params[p.key], p.unit), after: show(m.params[p.key], p.unit) });
     }
   }

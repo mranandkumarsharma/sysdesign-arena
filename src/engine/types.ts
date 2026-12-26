@@ -108,6 +108,8 @@ export interface NodeSecond {
   instances?: number;
   backlog?: number;
   hitRatio?: number;
+  /** How far the replicas that serve reads are behind, in seconds. */
+  lagS?: number;
 }
 
 export interface NodeSummary {
@@ -120,6 +122,10 @@ export interface NodeSummary {
   avgInstances?: number;
   maxBacklog?: number;
   avgHitRatio?: number;
+  /** Furthest the replicas that serve reads fell behind, in seconds. */
+  maxLagS?: number;
+  /** Share of this database's reads that returned an old value. */
+  staleReadPct?: number;
   /** Mean time a request spends here, including the calls it makes, in ms. */
   avgLatencyMs: number;
   costPerMonth: number;
@@ -141,6 +147,10 @@ export interface Summary {
   jobDelayMaxS: number;
   /** Jobs lost because a queue was full, as a share of jobs. */
   jobLossPct: number;
+  /** Furthest any database's replicas were behind while serving reads, in seconds. */
+  replicaLagMaxS: number;
+  /** Database reads that returned an old value because the replica was behind. */
+  staleReadPct: number;
   costPerMonth: number;
 }
 

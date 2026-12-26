@@ -49,7 +49,7 @@ export function Compare({
   before,
   after,
   others,
-  metrics,
+  metrics: shown,
   targets,
   fixed,
   onChoose,
@@ -69,6 +69,11 @@ export function Compare({
 }) {
   const changes = useMemo(() => [...diffScenarios(before.scenario, after.scenario), ...diffDesigns(before.design, after.design, fixed)], [before, after, fixed]);
   const nodes = useMemo(() => compareNodes(before, after), [before, after]);
+  // Also what only the earlier run suffered from.
+  const metrics = [...shown];
+  for (const m of ["rateLimitedPct", "timeoutPct", "replicaLagMaxS", "staleReadPct"] as const) {
+    if (!metrics.includes(m) && before.result.summary[m] >= (m === "timeoutPct" ? 0.01 : 0.1)) metrics.splice(metrics.length - 1, 0, m);
+  }
   const rows = metrics.map((m) => compareMetric(m, before.result.summary[m], after.result.summary[m]));
   const passes = (m: Metric, v: number) => {
     const t = targets?.find((x) => x.metric === m);
@@ -103,6 +108,7 @@ export function Compare({
   // The component that was in most trouble before, if it is still there.
   const worst = nodes.filter((n) => n.before && n.after && n.type !== "cdn" && n.type !== "objectStorage").sort((x, y) => y.before!.maxPressure - x.before!.maxPressure)[0];
   const load = (id: string) => (s: SecondStats) => (s.nodes[id]?.pressure ?? 0) * 100;
+  const lagMs = (s: SecondStats) => 1000 * Math.max(0, ...Object.values(s.nodes).map((n) => n.lagS ?? 0));
   const hasQueue = nodes.some((n) => n.type === "queue");
 
   return (
@@ -189,6 +195,9 @@ export function Compare({
             cursor={cursor}
             onCursor={onCursor}
           />
+        )}
+        {metrics.includes("replicaLagMaxS") && (
+          <LineChart title="Replica lag" subtitle="how old the data in read replicas was" xs={xs} series={pair(lagMs)} format={fmtMs} events={events} cursor={cursor} onCursor={onCursor} />
         )}
         {hasQueue && (
           <LineChart title="Job wait" subtitle="oldest waiting job plus processing time" xs={xs} series={pair((s) => s.jobDelayS)} reference={line("jobDelayMaxS", "target")} format={(v) => `${v >= 10 ? Math.round(v) : v.toFixed(1)} s`} events={events} cursor={cursor} onCursor={onCursor} />
