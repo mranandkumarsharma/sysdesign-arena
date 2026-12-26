@@ -2,7 +2,11 @@
 
 **Learn system design by watching your designs break.**
 
-Build an architecture on a canvas, send real-looking traffic through it, and get graded on latency, errors and cost. 25 problems modelled on common interview questions: URL shortener, news feed, chat, webhooks, payments, flash sale and more. Free, no account, and it runs entirely in your browser.
+Build an architecture on a canvas, send real-looking traffic through it, and get graded on latency, errors and cost. 25 problems modelled on common interview questions: URL shortener, news feed, chat, webhooks, payments, flash sale and more. Free, no account, and it runs entirely in your browser: **[try it](https://mranandkumarsharma.github.io/sysdesign-arena/)**.
+
+![The first run of the URL shortener: the app server is at 791% load and 73.6% of requests fail](docs/images/first-run.png)
+
+*The first run of problem 1. Two app servers get almost eight times what they can handle, and most requests fail.*
 
 ## Why
 
@@ -14,22 +18,39 @@ Most system design practice is reading and drawing boxes. You never see a design
 - **Run** a few minutes of traffic in about 200 ms, then replay it and watch each component's load turn from green to red.
 - **Get graded** on each problem's targets (p99 latency, error rate, monthly cost, how long jobs wait, retry amplification), with up to three stars for matching the reference design's cost.
 - **Understand** what happened: the first component to run out of capacity, why requests failed, retry storms, cold caches, queues that never caught up, plus a timeline of events and charts over time.
+- **Compare two runs** of a problem, before and after a change: what you changed, how each figure moved, and both runs in the same charts.
 - **Prepare for the interview**: every problem has hints, a reference solution with notes, and the follow-up questions an interviewer would ask.
 - **Experiment** in the sandbox with your own traffic, key skew and failures.
 - **Share** a design as a link; the design travels compressed inside the URL, with no server involved.
 - **Get an AI review** (optional) from Gemini with your own free API key, sent straight from your browser to Google.
 
-## How the simulator works
+![Two runs side by side: what changed in the design, and what it did to latency, errors and cost](docs/images/before-and-after.png)
 
-Time advances in 0.2 s steps. In each step, traffic flows forward through the design: each component turns its arrivals into load on thread pools, connection pools or cache nodes, works out what it must refuse, and passes the rest on. Then the simulator works backwards, drawing sample requests whose latency combines queueing delay, random work time and samples from whatever the component calls.
+It works on a phone, with the keyboard alone, and in dark mode.
 
-- Waiting below capacity follows **M/M/c queueing (Erlang C)**; above capacity a backlog grows until the queue is full, then the excess is refused.
-- Cache hit ratios use the **Che approximation** for LRU under Zipf popularity, with TTLs and warm-up after a flush.
-- **Hot keys** are concentrated on one shard or cache node. CPU cores cap throughput however many threads you add, and slow downstream calls hold threads.
-- **Retries, timeouts, failover, instance loss with health checks, autoscaling with boot delay, circuit breakers, batching** and **optional calls** all play out on the timeline.
-- Runs are **deterministic**: the same design and problem always give the same numbers.
+<p>
+  <img src="docs/images/dark.png" alt="A design in dark mode, with an overloaded database whose replicas are 91 seconds behind" width="74%">
+  <img src="docs/images/phone.png" alt="Problem 1 on a phone after a run" width="21%">
+</p>
 
-The model is checked by tests against theory and exact simulations. A single server matches M/M/1 percentiles within 8%. A server pool matches a request-by-request M/M/c simulation within 10% at 50% and 85% load. The cache model matches an exact LRU cache within 2 percentage points. On every build, each problem's reference design is checked to pass (with three different random seeds) and its starting design to fail. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the details and the known limits.
+## How the simulation works
+
+It does not follow single requests. It moves *rates* through the design in steps of 0.2 seconds, then samples what individual requests would have experienced.
+
+1. **Forward.** Traffic starts at the users and flows along the connections. Each component compares what arrives with what it can handle (threads, CPU cores, connections, memory), queues or refuses the rest, and passes on what it accepted.
+2. **Backward.** From the far end back to the users, it draws sample requests. Each one's time is its wait in the queue, plus its own work, plus the time of the calls it makes. A call that fails slowly holds up everyone waiting for it.
+3. **Users react.** Failed and timed-out requests come back as retries in a later step, so retry storms appear on their own.
+
+What each part does comes from queueing theory:
+
+- **Waiting** follows M/M/c (Erlang C), or M/M/c/K when the queue is short enough to fill by chance. Above capacity, the backlog grows until the queue is full and the excess is refused.
+- **Caches** hold what was read successfully, up to their memory (Che's approximation for LRU) and for their TTL. After a flush they refill only as fast as the database allows.
+- **Hot keys** land on one shard or cache node, however many you add.
+- **Read replicas** replay the primary's writes a few at a time. Under heavy writes they fall behind, and reads from them return old values.
+
+The same design always gives the same numbers. Tests compare the model with theory and with exact simulations that do follow every request: response times within 12%, cache hit ratios within 2 percentage points, replica lag within 15%. They also check that every reference design passes, with three different random seeds, and that every starting design fails.
+
+It is a model, so it leaves things out: regions, network failures, transactions and exact cloud prices. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the details and the known limits.
 
 ## Run it locally
 
@@ -60,7 +81,7 @@ src/problems/    the 25 graded problems
 src/app/         browser plumbing: routing, storage, share links, simulation worker client, AI review
 src/worker/      runs simulations off the main thread
 src/ui/          React pages, the canvas (React Flow), charts and results
-test/            engine, problem and app tests
+test/            engine, theory, problem and app tests
 e2e/             browser tests
 scripts/         problem tuning report
 ```
