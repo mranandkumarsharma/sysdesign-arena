@@ -112,7 +112,7 @@ export function Compare({
   const hasQueue = nodes.some((n) => n.type === "queue");
 
   return (
-    <section id="compare" aria-labelledby="compare-title">
+    <section id="compare" aria-labelledby="compare-title" tabIndex={-1}>
       <div className="row-gap compare-head">
         <h2 id="compare-title">Before and after</h2>
         <label className="row-gap small">
@@ -150,7 +150,7 @@ export function Compare({
         </div>
         <div>
           <h3>What it did</h3>
-          <div className="card table-wrap">
+          <div className="card table-wrap" role="region" aria-label="What it did" tabIndex={0}>
             <table className="data-table compare-table">
               <thead>
                 <tr>
@@ -205,7 +205,7 @@ export function Compare({
       </div>
       {a.length !== b.length && <p className="muted small">The runs differ in length; the charts show the part they share.</p>}
       <h3 style={{ marginTop: 16 }}>Each component</h3>
-      <div className="card table-wrap">
+      <div className="card table-wrap" role="region" aria-label="Each component" tabIndex={0}>
         <table className="data-table compare-table">
           <thead>
             <tr>

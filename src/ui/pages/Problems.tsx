@@ -70,7 +70,7 @@ export function Problems() {
             {stars} of {PROBLEMS.length * 3} stars
           </span>
         </div>
-        <div className="progress-bar" role="progressbar" aria-valuenow={solved} aria-valuemin={0} aria-valuemax={PROBLEMS.length}>
+        <div className="progress-bar" role="progressbar" aria-label="Problems solved" aria-valuenow={solved} aria-valuemin={0} aria-valuemax={PROBLEMS.length}>
           <div style={{ width: `${(solved / PROBLEMS.length) * 100}%` }} />
         </div>
         <p className="muted small" style={{ margin: "8px 0 0" }}>

@@ -117,7 +117,7 @@ export function LineChart({ title, subtitle, xs, series, format, events = [], re
         </div>
       )}
       {table ? (
-        <div className="table-scroll">
+        <div className="table-scroll" role="region" aria-label={`${title}, as a table`} tabIndex={0}>
           <table className="data-table">
             <thead>
               <tr>

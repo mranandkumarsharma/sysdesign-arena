@@ -6,5 +6,5 @@ export default defineConfig({
   base: "./",
   build: { target: "es2022", sourcemap: false, chunkSizeWarningLimit: 900 },
   worker: { format: "es" },
-  test: { include: ["test/**/*.test.ts"], environment: "node", testTimeout: 60000 },
+  test: { include: ["test/**/*.test.ts"], environment: "node", css: true, testTimeout: 60000 },
 });

@@ -66,14 +66,27 @@ function ProblemPanel({ p, solved, onLoadReference }: { p: Problem; solved: bool
   ];
   return (
     <>
-      <div className="tabs" role="tablist">
+      <div
+        className="tabs"
+        role="tablist"
+        aria-label="Problem"
+        onKeyDown={(e) => {
+          const at = tabs.findIndex((t) => t.id === tab);
+          const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[e.key];
+          if (to === undefined) return;
+          e.preventDefault();
+          const t = tabs[(to + tabs.length) % tabs.length];
+          setTab(t.id);
+          document.getElementById(`tab-${t.id}`)?.focus();
+        }}
+      >
         {tabs.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+          <button key={t.id} id={`tab-${t.id}`} role="tab" aria-selected={tab === t.id} aria-controls="tab-panel" tabIndex={tab === t.id ? 0 : -1} onClick={() => setTab(t.id)}>
             {t.label}
           </button>
         ))}
       </div>
-      <div className="side-inner brief">
+      <div className="side-inner brief" role="tabpanel" id="tab-panel" aria-labelledby={`tab-${tab}`}>
         {tab === "brief" && (
           <>
             <div className="row-gap" style={{ marginBottom: 6 }}>
@@ -81,7 +94,7 @@ function ProblemPanel({ p, solved, onLoadReference }: { p: Problem; solved: bool
               <span className={`tag level-${p.level}`}>{p.level}</span>
               {solved && <span className="solved-badge">Solved</span>}
             </div>
-            <h2 style={{ fontSize: "1.25rem" }}>{p.title}</h2>
+            <h1 style={{ fontSize: "1.25rem" }}>{p.title}</h1>
             {p.brief.map((x, k) => (
               <p key={k}>{x}</p>
             ))}

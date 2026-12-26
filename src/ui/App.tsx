@@ -15,7 +15,7 @@ export const REPO_URL = "https://github.com/mranandkumarsharma/sysdesign-arena";
 function ThemeToggle() {
   const [t, setT] = useState<Theme>(themeStore.get());
   const next: Record<Theme, Theme> = { system: "light", light: "dark", dark: "system" };
-  const label = { system: "Theme: follows your system", light: "Theme: light", dark: "Theme: dark" }[t];
+  const label = { system: "Theme: auto, follows your system", light: "Theme: light", dark: "Theme: dark" }[t];
   return (
     <button
       className="btn icon ghost"
@@ -59,11 +59,18 @@ export function App() {
 
   return (
     <>
-      <a className="sr-only" href="#main">
+      <a
+        className="skip-link"
+        href="#main"
+        onClick={(e) => {
+          e.preventDefault(); // the part after # is the page, not a place on it
+          document.getElementById("main")?.focus();
+        }}
+      >
         Skip to content
       </a>
       <header className="header">
-        <a className="brand" href="#/">
+        <a className="brand" href="#/" aria-label="SysDesign Arena">
           <img src="./favicon.svg" alt="" />
           <span>SysDesign Arena</span>
         </a>
@@ -77,7 +84,7 @@ export function App() {
         <div className="spacer" />
         <ThemeToggle />
       </header>
-      <main id="main">{page}</main>
+      <main id="main" tabIndex={-1}>{page}</main>
       {!full && (
         <footer className="footer">
           <span>SysDesign Arena: free, open source, runs entirely in your browser.</span>

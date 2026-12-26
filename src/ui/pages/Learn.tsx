@@ -99,7 +99,7 @@ export function Learn({ section }: { section?: string | null }) {
               Each problem gives you a system to design: the traffic it receives, facts you cannot change (how long a database query takes, how much CPU a request needs), and targets to meet. You build a design on the canvas, press <b>Run</b>, and the simulator plays a few minutes of traffic through it, including whatever goes wrong in that problem: spikes, failures, slow dependencies.
             </p>
             <ol>
-              <li>Add components from the bar above the canvas, by clicking or dragging.</li>
+              <li>Add components from the rail beside the canvas (above it on a phone), by clicking or dragging.</li>
               <li>Connect them by dragging from a component's right edge to another's left edge. Requests flow left to right.</li>
               <li>Select a component to change its settings. Settings with a lock are facts of the problem.</li>
               <li>Run, read what happened, change something, run again. Your design is saved in this browser as you go.</li>

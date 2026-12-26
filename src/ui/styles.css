@@ -8,13 +8,18 @@
   --surface-3: #e9edf2;
   --ink: #191919;
   --ink-2: #5c5c5c;
-  --ink-3: #8a8a8a;
+  --ink-3: #6b6b6b;
   --line: rgba(11, 11, 11, 0.1);
   --line-strong: rgba(11, 11, 11, 0.18);
   --grid: #e7e7e7;
   --axis: #c2c2c2;
   --accent: #2370cd;
   --accent-ink: #ffffff;
+  /* fills that carry white text, and accent text on a tinted surface */
+  --accent-fill: #2370cd;
+  --good-fill: #08801b;
+  --critical-fill: #cb2f30;
+  --accent-text: #1f66bd;
   --accent-soft: #e4effc;
   --focus: #2370cd;
   --good: #0aac23;
@@ -58,13 +63,14 @@
     --surface-3: #2c2c2c;
     --ink: #efefef;
     --ink-2: #a8a8a8;
-    --ink-3: #7c7c7c;
+    --ink-3: #929292;
     --line: rgba(255, 255, 255, 0.1);
     --line-strong: rgba(255, 255, 255, 0.18);
     --grid: #303030;
     --axis: #474747;
     --accent: #338ced;
     --accent-soft: #17304f;
+    --accent-text: #5aa5f5;
     --focus: #6aabf1;
     --good-ink: #53c556;
     --critical-ink: #eb6263;
@@ -89,13 +95,14 @@
   --surface-3: #2c2c2c;
   --ink: #efefef;
   --ink-2: #a8a8a8;
-  --ink-3: #7c7c7c;
+  --ink-3: #929292;
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.18);
   --grid: #303030;
   --axis: #474747;
   --accent: #338ced;
   --accent-soft: #17304f;
+  --accent-text: #5aa5f5;
   --focus: #6aabf1;
   --good-ink: #53c556;
   --critical-ink: #eb6263;
@@ -147,13 +154,23 @@ kbd {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
+.skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 100;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--accent-fill);
+  color: var(--accent-ink);
+  font-weight: 650;
+  transform: translateY(-200%);
+}
+.skip-link:focus {
+  transform: none;
+}
+#main:focus {
+  outline: none;
 }
 .muted {
   color: var(--ink-2);
@@ -192,8 +209,8 @@ kbd {
   cursor: not-allowed;
 }
 .btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
   color: var(--accent-ink);
 }
 .btn.primary:hover {
@@ -333,6 +350,9 @@ select:disabled {
 .header .spacer {
   flex: 1;
 }
+.page a {
+  overflow-wrap: anywhere;
+}
 .page {
   max-width: 1120px;
   margin: 0 auto;
@@ -371,7 +391,7 @@ select:disabled {
   color: var(--good-ink);
 }
 .level-Core {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .level-Advanced {
   color: var(--critical-ink);
@@ -463,7 +483,7 @@ select:disabled {
 /* ---------- problem list ---------- */
 .problem-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
   gap: 14px;
 }
 .problem-card {
@@ -1329,14 +1349,14 @@ select:disabled {
   margin-top: 2px;
 }
 .finding.bad .badge {
-  background: var(--critical);
+  background: var(--critical-fill);
 }
 .finding.warn .badge {
   background: var(--warning);
   color: #0b0b0b;
 }
 .finding.good .badge {
-  background: var(--good);
+  background: var(--good-fill);
 }
 .finding.info .badge {
   background: var(--surface-3);
@@ -1569,6 +1589,13 @@ select:disabled {
   .learn {
     grid-template-columns: minmax(0, 1fr);
   }
+  /* the canvas fills the lower half here: keep messages off it */
+  .toast {
+    top: calc(var(--header) + 10px);
+    bottom: auto;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+  }
   .learn nav {
     position: static;
     flex-direction: row;
@@ -1612,6 +1639,20 @@ select:disabled {
   }
   .timeline .now-stats {
     display: none;
+  }
+}
+@media (max-width: 360px) {
+  .header .btn .small {
+    display: none;
+  }
+  .nav a {
+    padding: 6px 7px;
+  }
+}
+@media (pointer: coarse) {
+  .timeline input[type="range"] {
+    inset: 0 0 auto;
+    height: 30px;
   }
 }
 @media (prefers-reduced-motion: reduce) {

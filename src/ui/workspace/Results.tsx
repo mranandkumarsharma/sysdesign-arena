@@ -109,7 +109,7 @@ export function Results({
         </div>
         <div>
           <h2>Timeline</h2>
-          <div className="card log">
+          <div className="card log" role="region" aria-label="Timeline" tabIndex={0}>
             <ul className="events-list">
               {r.events.length === 0 && <li className="muted">Nothing unusual happened.</li>}
               {r.events.map((e, i) => (
@@ -232,7 +232,7 @@ export function Results({
       </div>
 
       <h2>Components</h2>
-      <div className="card" style={{ overflowX: "auto" }}>
+      <div className="card" role="region" aria-label="Components" tabIndex={0} style={{ overflowX: "auto" }}>
         <table className="data-table">
           <thead>
             <tr>

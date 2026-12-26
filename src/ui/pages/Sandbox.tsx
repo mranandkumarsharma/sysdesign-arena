@@ -106,7 +106,7 @@ function ScenarioEditor({ scenario, onChange, onTemplate, onProblem }: { scenari
   const setEv = (i: number, e: ScenarioEvent) => onChange({ ...scenario, events: scenario.events.map((x, k) => (k === i ? e : x)) });
   return (
     <div className="side-inner">
-      <h2 style={{ fontSize: "1.2rem" }}>Sandbox</h2>
+      <h1 style={{ fontSize: "1.2rem" }}>Sandbox</h1>
       <p className="muted small">No targets, no grading: set your own traffic and failures, then see what your design does. Everything is editable here, including the work each request takes.</p>
       <div className="field">
         <label htmlFor="tpl">Start from</label>

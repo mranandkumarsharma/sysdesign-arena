@@ -171,6 +171,11 @@ function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, 
       const data: RunData = { result, grade: g, findings, ms };
       setRun(rememberRun(scope, { ...data, design, scenario, key: runKey }));
       setAgainst(null);
+      // On a narrow screen the verdict is below the canvas, out of sight.
+      if (data.grade && matchMedia("(max-width: 1100px)").matches) {
+        const met = data.grade.results.filter((r) => r.pass).length;
+        setToast(`${data.grade.pass ? "Solved" : "Not yet"}: ${met} of ${data.grade.results.length} targets met. Details are below the canvas.`);
+      }
       setT(0);
       setPlaying(true);
       onRun?.(data);
@@ -345,7 +350,7 @@ function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, 
               defaultEdgeOptions={defaultEdgeOptions}
               forceColorMode={colorMode === "system" ? undefined : colorMode}
               fitView
-              fitViewOptions={{ padding: { top: "30px", bottom: "30px", left: "96px", right: "30px" }, maxZoom: 1.1 }}
+              fitViewOptions={{ padding: canvasPadding(), maxZoom: 1.1 }}
               minZoom={0.2}
               maxZoom={1.8}
               deleteKeyCode={["Backspace", "Delete"]}
@@ -416,12 +421,12 @@ function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, 
               onDelete={() => void deleteElements({ edges: [{ id: selectedEdge.id }] })}
             />
           ) : (
-            <RunPanel run={run} canCompare={Boolean(before)} stale={stale} running={running} targets={targets} issues={issues} onRun={() => void doRun()} gradedBanner={gradedBanner} onFit={() => void fitView({ padding: { top: "30px", bottom: "30px", left: "96px", right: "30px" }, duration: 300 })} />
+            <RunPanel run={run} canCompare={Boolean(before)} stale={stale} running={running} targets={targets} issues={issues} onRun={() => void doRun()} gradedBanner={gradedBanner} onFit={() => void fitView({ padding: canvasPadding(), duration: 300 })} />
           )}
         </aside>
       </div>
       {run && (
-        <div id="results">
+        <div id="results" tabIndex={-1}>
           <Results
             run={run}
             design={design}
@@ -440,6 +445,17 @@ function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, 
       )}
     </LiveContext.Provider>
   );
+}
+
+/** Room around the design: the component rail is on the left, or along the top on a phone. */
+const canvasPadding = () =>
+  matchMedia("(max-width: 760px)").matches ? ({ top: "90px", bottom: "20px", left: "14px", right: "14px" } as const) : ({ top: "30px", bottom: "30px", left: "96px", right: "30px" } as const);
+
+/** Scrolls to a part of the page and moves the keyboard there too. */
+function goTo(id: string): void {
+  const el = document.getElementById(id);
+  el?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  el?.focus({ preventScroll: true });
 }
 
 function RunPanel({
@@ -479,7 +495,7 @@ function RunPanel({
               const m = METRICS[tg.metric];
               return (
                 <li key={i} className={r ? (r.pass ? "pass" : "fail") : ""}>
-                  <span className={`mark ${r ? (r.pass ? "pass" : "fail") : "none"}`} aria-label={r ? (r.pass ? "met" : "missed") : "not run yet"}>
+                  <span className={`mark ${r ? (r.pass ? "pass" : "fail") : "none"}`} role="img" aria-label={r ? (r.pass ? "met" : "missed") : "not run yet"}>
                     {r ? (r.pass ? "✓" : "✗") : "·"}
                   </span>
                   <span title={m.explain}>
@@ -511,13 +527,13 @@ function RunPanel({
       {run && (
         <a className="btn" style={{ width: "100%", marginBottom: 12 }} href="#" onClick={(e) => {
           e.preventDefault();
-          document.getElementById("results")?.scrollIntoView({ behavior: "smooth" });
+          goTo("results");
         }}>
           Charts and explanation ↓
         </a>
       )}
       {run && canCompare && (
-        <button className="btn" style={{ width: "100%", marginBottom: 12 }} onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })}>
+        <button className="btn" style={{ width: "100%", marginBottom: 12 }} onClick={() => goTo("compare")}>
           Before and after ↓
         </button>
       )}
@@ -535,8 +551,8 @@ function RunPanel({
       )}
       <div className="group-title">How to build</div>
       <ul className="facts muted small">
-        <li>Add components from the rail on the left of the canvas: click, or drag onto the canvas.</li>
-        <li>Connect them by dragging from a component's right edge to another's left edge.</li>
+        <li>Add components from the rail beside the canvas: click, or drag onto the canvas.</li>
+        <li>Connect them by dragging from a component's right edge to another's left edge, or select one and use “Connect to”.</li>
         <li>Select a component or connection to change its settings. <kbd>Delete</kbd> removes it.</li>
         <li>After a run, replay it with the timeline under the canvas and watch each component's load.</li>
       </ul>
