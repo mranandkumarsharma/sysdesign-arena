@@ -1641,12 +1641,20 @@ select:disabled {
     display: none;
   }
 }
-@media (max-width: 360px) {
+@media (max-width: 400px) {
+  .header {
+    gap: 4px;
+    padding: 0 8px;
+  }
   .header .btn .small {
     display: none;
   }
+  .nav {
+    gap: 0;
+  }
   .nav a {
-    padding: 6px 7px;
+    padding: 6px;
+    font-size: 0.87rem;
   }
 }
 @media (pointer: coarse) {

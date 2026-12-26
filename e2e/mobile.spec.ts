@@ -29,6 +29,9 @@ test("nothing is wider than a 320 px screen", async ({ browser }) => {
     await page.goto(path);
     await expect(page.locator("h1").first()).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(320);
+    // fonts differ between systems: also with a much wider one than this machine may have
+    await page.addStyleTag({ content: ":root, button, input, select { font-family: Verdana, 'DejaVu Sans', sans-serif !important; }" });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${path} in a wide font`).toBeLessThanOrEqual(320);
   }
   await context.close();
 });
