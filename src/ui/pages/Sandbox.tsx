@@ -238,6 +238,7 @@ export function Sandbox({ share }: { share: string | null }) {
     <>
       <Workspace
         key={state.version}
+        scope="sandbox"
         initialDesign={state.design}
         scenario={scenario}
         fixed={{}}

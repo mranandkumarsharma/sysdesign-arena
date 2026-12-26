@@ -9,6 +9,8 @@ export interface Series {
   name: string;
   /** CSS colour, normally a categorical slot such as var(--s1). */
   color: string;
+  /** Drawn dotted, for a series that is only there for comparison. */
+  dotted?: boolean;
   values: number[];
 }
 
@@ -102,7 +104,7 @@ export function LineChart({ title, subtitle, xs, series, format, events = [], re
         <div className="legend">
           {series.map((s) => (
             <span key={s.name}>
-              <i style={{ background: s.color }} />
+              <i className={s.dotted ? "dots" : undefined} style={{ background: s.dotted ? undefined : s.color }} />
               {s.name}
             </span>
           ))}
@@ -183,7 +185,7 @@ export function LineChart({ title, subtitle, xs, series, format, events = [], re
               </g>
             )}
             {paths.map((d, i) => (
-              <path key={series[i].name} d={d} fill="none" stroke={series[i].color} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+              <path key={series[i].name} d={d} fill="none" stroke={series[i].color} strokeWidth={2} strokeDasharray={series[i].dotted ? "0.1 4.5" : undefined} strokeLinejoin="round" strokeLinecap="round" />
             ))}
             {shown >= 0 && shown < xs.length && (
               <g>

@@ -26,6 +26,11 @@ test("the starting design fails, the reference solves it, and progress is saved"
   await expect(page.locator(".grade-banner.fail")).toContainText("Not yet");
   await expect(page.getByRole("heading", { name: "What happened" })).toBeVisible();
   await expect(page.locator(".finding.bad").first()).toContainText("ran out of capacity");
+  // the load chart is cut off at 300%, and says so; its table has the real figure
+  const load = page.locator(".chart-card").filter({ has: page.getByRole("heading", { name: "Busiest components" }) });
+  await expect(load).toContainText("Values above 300% are drawn at the top");
+  await load.getByRole("button", { name: "Table" }).click();
+  await expect(load.getByRole("cell", { name: "791%" }).first()).toBeVisible();
 
   await page.getByRole("tab", { name: "Solution" }).click();
   await page.getByRole("button", { name: "Show it anyway" }).click();
@@ -42,6 +47,39 @@ test("the starting design fails, the reference solves it, and progress is saved"
 
   await page.goto("#/problems");
   await expect(page.getByText("1 of 25 solved")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a second run is compared with the one before", async ({ page }) => {
+  const errors = collectErrors(page);
+  await page.goto("#/p/url-shortener");
+  await page.getByRole("button", { name: /^Run$/ }).click();
+  await expect(page.locator(".grade-banner.fail")).toBeVisible();
+  // nothing to compare the first run with
+  await expect(page.locator("#compare")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Before and after/ })).toHaveCount(0);
+
+  // change one setting and run again
+  await page.locator(".react-flow__node").filter({ hasText: "App server" }).click();
+  await page.getByLabel("Instances", { exact: true }).fill("13");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const compare = page.locator("#compare");
+  await expect(compare.getByRole("listitem").filter({ hasText: "instances 2 → 13" })).toBeVisible();
+  const cost = compare.getByRole("row", { name: /Monthly cost/ });
+  await expect(cost).toContainText("$300");
+  await expect(cost).toContainText("$960");
+  await expect(cost).toContainText("worse");
+  await expect(compare.getByRole("row", { name: /Error rate/ })).toContainText("better");
+
+  // loading another design keeps the history, and any earlier run can be chosen
+  await page.getByRole("tab", { name: "Solution" }).click();
+  await page.getByRole("button", { name: "Show it anyway" }).click();
+  await page.getByRole("button", { name: "Load the reference design" }).click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(compare.getByRole("listitem").filter({ hasText: "Added Redis" })).toBeVisible();
+  await compare.getByLabel(/Compare run 3 with/).selectOption("1");
+  await expect(compare.getByRole("listitem").filter({ hasText: "instances 2 → 13" })).toBeVisible();
+  await expect(compare).toContainText("Targets met: 1 of 3 before, 3 of 3 now");
   expect(errors).toEqual([]);
 });
 

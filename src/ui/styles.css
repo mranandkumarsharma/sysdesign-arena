@@ -1164,6 +1164,9 @@ select:disabled {
 .legend i.dash {
   background: repeating-linear-gradient(90deg, var(--ink-3) 0 4px, transparent 4px 7px) !important;
 }
+.legend i.dots {
+  background: radial-gradient(circle, var(--ink-3) 1.2px, transparent 1.6px) 0 50% / 4.6px 3px repeat-x;
+}
 .chart svg {
   display: block;
   width: 100%;
@@ -1238,6 +1241,73 @@ select:disabled {
   max-height: 240px;
   overflow: auto;
   margin: 6px 0 8px;
+}
+.data-table tbody th {
+  position: static;
+  color: var(--ink);
+}
+.table-wrap {
+  overflow-x: auto;
+  padding: 4px 6px;
+}
+.with-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* before and after */
+#compare,
+#results {
+  scroll-margin-top: calc(var(--header) + 8px);
+}
+.compare-head {
+  justify-content: space-between;
+  margin-top: 26px;
+}
+.compare-head h2 {
+  margin: 0 0 8px;
+}
+.compare-head select {
+  width: auto;
+  max-width: 100%;
+}
+#compare h3 {
+  font-size: 1rem;
+}
+.changes {
+  padding: 10px 14px;
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+.changes ul {
+  margin: 0;
+  padding-left: 18px;
+}
+.changes li {
+  margin: 3px 0;
+}
+.compare-table .mark {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.compare-table td {
+  white-space: nowrap;
+}
+.compare-table td.verdict {
+  white-space: normal;
+}
+.verdict .tag {
+  margin-left: 8px;
+}
+.verdict.better .tag {
+  color: var(--good-ink);
+}
+.verdict.worse .tag {
+  color: var(--critical-ink);
+}
+.verdict.same {
+  color: var(--ink-2);
 }
 .findings {
   display: grid;

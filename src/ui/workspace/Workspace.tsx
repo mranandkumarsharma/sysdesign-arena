@@ -21,6 +21,7 @@ import type { FixedParams } from "../../engine/sim";
 import type { Design, NodeType, Scenario } from "../../engine/types";
 import type { CritiqueInput } from "../../app/critique";
 import { RunError, runSimulation } from "../../app/runner";
+import { rememberRun, runsOf, type RunData, type StoredRun } from "../../app/runs";
 import { theme as themeStore } from "../../app/storage";
 import { Chip, Icon } from "../components/Icon";
 import { fmtMs, fmtPct, fmtRate, fmtTime } from "../format";
@@ -28,7 +29,8 @@ import { Critique } from "./Critique";
 import { EdgeInspector, NodeInspector } from "./Inspector";
 import { FlowEdgeView } from "./FlowEdgeView";
 import { NodeCard } from "./NodeCard";
-import { Results, type RunData } from "./Results";
+import { Compare } from "./Compare";
+import { Results } from "./Results";
 import { connectionProblem, fromFlow, LiveContext, makeNode, structureKey, toFlow, type CompNode, type FlowEdge } from "./flow";
 
 const nodeTypes: NodeTypes = { comp: NodeCard as NodeTypes[string] };
@@ -72,6 +74,8 @@ function freeSpot(nodes: CompNode[], want: { x: number; y: number }): { x: numbe
 }
 
 export interface WorkspaceProps {
+  /** Runs with the same scope can be compared, even after another design was loaded. */
+  scope: string;
   initialDesign: Design;
   scenario: Scenario;
   fixed: FixedParams;
@@ -93,7 +97,7 @@ export function Workspace(props: WorkspaceProps) {
   );
 }
 
-function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesignChange, getReferenceCost, onRun, critique, toolbarRight, gradedBanner }: WorkspaceProps) {
+function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, onDesignChange, getReferenceCost, onRun, critique, toolbarRight, gradedBanner }: WorkspaceProps) {
   const init = useMemo(() => toFlow(initialDesign), [initialDesign]);
   const [nodes, setNodes, onNodesChange] = useNodesState<CompNode>(init.nodes);
   const [edges, setEdges, onEdgesChange] = useEdgesState<FlowEdge>(init.edges);
@@ -105,12 +109,13 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
   const [leftOpen, setLeftOpen] = useState(true);
   const [running, setRunning] = useState(false);
   const [runErrors, setRunErrors] = useState<string[]>([]);
-  const [run, setRun] = useState<(RunData & { key: string }) | null>(null);
+  const [run, setRun] = useState<StoredRun | null>(null);
+  const [against, setAgainst] = useState<number | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [toast, setToast] = useState("");
   const wrap = useRef<HTMLDivElement>(null);
-  const stale = run !== null && run.key !== key;
+  const stale = run !== null && structureKey(run.design) !== key;
   const seconds = run?.result.seconds ?? [];
 
   // save (debounced, includes positions)
@@ -153,6 +158,7 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
     setRunning(true);
     setRunErrors([]);
     setPlaying(false);
+    const runKey = JSON.stringify([structureKey(design), scenario]);
     try {
       const { result, ms } = await runSimulation(design, scenario, fixed);
       let g;
@@ -163,7 +169,8 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
       const failed = g?.results.filter((r) => !r.pass).map((r) => r.target.metric);
       const findings = analyse(design, result, { originRttMs: scenario.traffic.originRttMs, failed });
       const data: RunData = { result, grade: g, findings, ms };
-      setRun({ ...data, key: structureKey(design) });
+      setRun(rememberRun(scope, { ...data, design, scenario, key: runKey }));
+      setAgainst(null);
       setT(0);
       setPlaying(true);
       onRun?.(data);
@@ -172,7 +179,7 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
     } finally {
       setRunning(false);
     }
-  }, [running, errors, design, scenario, fixed, targets, getReferenceCost, onRun]);
+  }, [running, errors, design, scenario, fixed, targets, getReferenceCost, onRun, scope]);
 
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -250,6 +257,16 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
   const errorIds = useMemo(() => new Set(errors.map((e) => e.nodeId).filter(Boolean) as string[]), [errors]);
   const live = useMemo(() => ({ second: run && !stale ? seconds[Math.min(t, seconds.length - 1)] : undefined, fixed, errorIds }), [run, stale, seconds, t, fixed, errorIds]);
   const now = live.second;
+
+  // The run before this one, or whichever the visitor picked.
+  const others = run ? runsOf(scope).filter((r) => r.n < run.n) : [];
+  const before = others.find((r) => r.n === against) ?? others[others.length - 1];
+  const onCursor = (x: number | null) => {
+    if (x === null) return;
+    setPlaying(false);
+    const i = seconds.findIndex((s) => s.t >= x);
+    if (i >= 0) setT(i);
+  };
 
   const critiqueInput: CritiqueInput | null = run && critique ? { ...critique, design, fixed, scenario, result: run.result, grade: run.grade, findings: run.findings } : null;
 
@@ -399,7 +416,7 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
               onDelete={() => void deleteElements({ edges: [{ id: selectedEdge.id }] })}
             />
           ) : (
-            <RunPanel run={run} stale={stale} running={running} targets={targets} issues={issues} onRun={() => void doRun()} gradedBanner={gradedBanner} onFit={() => void fitView({ padding: { top: "30px", bottom: "30px", left: "96px", right: "30px" }, duration: 300 })} />
+            <RunPanel run={run} canCompare={Boolean(before)} stale={stale} running={running} targets={targets} issues={issues} onRun={() => void doRun()} gradedBanner={gradedBanner} onFit={() => void fitView({ padding: { top: "30px", bottom: "30px", left: "96px", right: "30px" }, duration: 300 })} />
           )}
         </aside>
       </div>
@@ -410,12 +427,8 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
             design={design}
             targets={targets}
             cursor={seconds[t]?.t}
-            onCursor={(x) => {
-              if (x === null) return;
-              setPlaying(false);
-              const i = seconds.findIndex((s) => s.t >= x);
-              if (i >= 0) setT(i);
-            }}
+            onCursor={onCursor}
+            compare={before && ((metrics) => <Compare before={before} after={run} others={others} metrics={metrics} targets={targets} fixed={fixed} onChoose={setAgainst} cursor={seconds[t]?.t} onCursor={onCursor} />)}
             extra={critiqueInput ? <Critique input={critiqueInput} /> : undefined}
           />
         </div>
@@ -431,6 +444,7 @@ function WorkspaceInner({ initialDesign, scenario, fixed, targets, left, onDesig
 
 function RunPanel({
   run,
+  canCompare,
   stale,
   running,
   targets,
@@ -440,6 +454,7 @@ function RunPanel({
   onFit,
 }: {
   run: RunData | null;
+  canCompare: boolean;
   stale: boolean;
   running: boolean;
   targets?: Target[];
@@ -500,6 +515,11 @@ function RunPanel({
         }}>
           Charts and explanation ↓
         </a>
+      )}
+      {run && canCompare && (
+        <button className="btn" style={{ width: "100%", marginBottom: 12 }} onClick={() => document.getElementById("compare")?.scrollIntoView({ behavior: "smooth" })}>
+          Before and after ↓
+        </button>
       )}
       {issues.length > 0 && (
         <>

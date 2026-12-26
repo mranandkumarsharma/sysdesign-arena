@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { href, navigate } from "../../app/router";
 import { runSimulation } from "../../app/runner";
 import { decodeShare, encodeShare } from "../../app/share";
+import type { RunData } from "../../app/runs";
 import { designs, progress, referenceCosts } from "../../app/storage";
 import { sanitizeDesign } from "../../engine/design";
 import { describeTarget, METRICS } from "../../engine/grade";
@@ -9,7 +10,6 @@ import type { Design, ScenarioEvent } from "../../engine/types";
 import { PROBLEMS, problemById, type Problem } from "../../problems";
 import { Icon } from "../components/Icon";
 import { fmtInt, fmtTime } from "../format";
-import type { RunData } from "../workspace/Results";
 import { Workspace } from "../workspace/Workspace";
 import { NotFound } from "./NotFound";
 import { Stars } from "./Problems";
@@ -316,6 +316,7 @@ export function Arena({ id, share }: { id: string; share: string | null }) {
       )}
       <Workspace
         key={`${p.id}-${version}`}
+        scope={`p:${p.id}`}
         initialDesign={initial}
         scenario={p.scenario}
         fixed={p.fixed}

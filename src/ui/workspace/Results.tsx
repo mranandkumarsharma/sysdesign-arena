@@ -1,20 +1,14 @@
 import { type ReactNode, useMemo } from "react";
+import type { RunData } from "../../app/runs";
 import type { Finding } from "../../engine/analysis";
 import { COMPONENTS } from "../../engine/components";
-import { METRICS, type Grade, type Metric, type Target } from "../../engine/grade";
-import type { Design, SimResult } from "../../engine/types";
+import { METRICS, type Metric, type Target } from "../../engine/grade";
+import type { Design } from "../../engine/types";
 import { LineChart, type Series } from "../charts/LineChart";
 import { Chip } from "../components/Icon";
 import { fmtCount, fmtMs, fmtPct, fmtRate, fmtTime } from "../format";
 
 const SLOTS = ["var(--s1)", "var(--s2)", "var(--s3)", "var(--s4)", "var(--s5)", "var(--s6)", "var(--s7)", "var(--s8)"];
-
-export interface RunData {
-  result: SimResult;
-  grade?: Grade;
-  findings: Finding[];
-  ms: number;
-}
 
 function Tile({ metric, value, target }: { metric: Metric; value: number; target?: Target }) {
   const m = METRICS[metric];
@@ -58,6 +52,7 @@ export function Results({
   targets,
   cursor,
   onCursor,
+  compare,
   extra,
 }: {
   run: RunData;
@@ -65,6 +60,8 @@ export function Results({
   targets?: Target[];
   cursor?: number;
   onCursor: (t: number | null) => void;
+  /** Shown under the headline numbers, given the metrics listed there. */
+  compare?: (metrics: Metric[]) => ReactNode;
   extra?: ReactNode;
 }) {
   const r = run.result;
@@ -86,7 +83,7 @@ export function Results({
   for (const t of targets ?? []) if (!metrics.includes(t.metric)) metrics.splice(metrics.length - 1, 0, t.metric);
 
   const busiest = [...r.nodes].filter((n) => n.type !== "client" && n.type !== "cdn" && n.type !== "objectStorage").sort((a, b) => b.maxPressure - a.maxPressure).slice(0, 4);
-  const loadSeries: Series[] = busiest.map((n, i) => ({ name: n.label, color: SLOTS[i], values: r.seconds.map((x) => Math.min(300, (x.nodes[n.id]?.pressure ?? 0) * 100)) }));
+  const loadSeries: Series[] = busiest.map((n, i) => ({ name: n.label, color: SLOTS[i], values: r.seconds.map((x) => (x.nodes[n.id]?.pressure ?? 0) * 100) }));
   const queues = r.nodes.filter((n) => n.type === "queue");
   const p99Target = tgt("p99Ms");
 
@@ -100,6 +97,8 @@ export function Results({
           <Tile key={m} metric={m} value={s[m]} target={tgt(m)} />
         ))}
       </div>
+
+      {compare?.(metrics)}
 
       <div className="two-col" style={{ marginTop: 18 }}>
         <div>
