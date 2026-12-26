@@ -145,6 +145,21 @@ test("a shared link opens the same design without overwriting your own", async (
   expect(errors).toEqual([]);
 });
 
+test("an edit made just before leaving is kept", async ({ page }) => {
+  await page.goto("#/p/news-feed");
+  await expect(page.locator(".react-flow__node")).toHaveCount(5);
+  // both in one go, well inside the pause before a design is saved
+  await page.evaluate(() => {
+    document.querySelector<HTMLButtonElement>('button[aria-label="Add Queue"]')!.click();
+    requestAnimationFrame(() => setTimeout(() => (location.hash = "#/p/chat"), 50));
+  });
+  await expect(page.getByRole("heading", { name: /Chat/ }).first()).toBeVisible();
+  const other = page.locator(".react-flow__node");
+  await expect(other).toHaveCount(4); // and it did not end up in the next problem
+  await page.goto("#/p/news-feed");
+  await expect(page.locator(".react-flow__node")).toHaveCount(6);
+});
+
 test("validation explains a broken design", async ({ page }) => {
   await page.goto("#/sandbox");
   await page.getByLabel("Start from").selectOption("blank");

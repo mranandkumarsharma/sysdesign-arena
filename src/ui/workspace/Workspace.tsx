@@ -119,11 +119,31 @@ function WorkspaceInner({ scope, initialDesign, scenario, fixed, targets, left, 
   const seconds = run?.result.seconds ?? [];
 
   // save (debounced, includes positions)
+  const unsaved = useRef<(() => void) | null>(null);
+  const loaded = useRef(design);
   useEffect(() => {
     if (!onDesignChange) return;
-    const h = setTimeout(() => onDesignChange(design), 400);
+    const save = () => {
+      unsaved.current = null;
+      onDesignChange(design);
+    };
+    // An edit belongs to the page it was made on, even if another one opens before it is saved.
+    if (design !== loaded.current) unsaved.current = save;
+    loaded.current = design;
+    const h = setTimeout(save, 400);
     return () => clearTimeout(h);
   }, [design, onDesignChange]);
+  // Leaving, closing or switching tabs must not lose the last edit.
+  useEffect(() => {
+    const flush = () => unsaved.current?.();
+    addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", flush);
+    return () => {
+      removeEventListener("pagehide", flush);
+      document.removeEventListener("visibilitychange", flush);
+      flush();
+    };
+  }, []);
 
   // playback
   useEffect(() => {

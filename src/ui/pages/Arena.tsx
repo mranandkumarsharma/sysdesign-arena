@@ -358,6 +358,7 @@ export function Arena({ id, share }: { id: string; share: string | null }) {
               className="btn ghost"
               title="Copy a link to this design"
               onClick={async () => {
+                onDesignChange(design);
                 const code = await encodeShare(design);
                 const url = `${location.origin}${location.pathname}#/p/${p.id}?d=${code}`;
                 try {
